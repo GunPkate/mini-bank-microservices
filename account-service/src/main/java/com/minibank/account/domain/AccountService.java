@@ -1,6 +1,6 @@
 package com.minibank.account.domain;
 
-import org.springframework.beans.factory.annotation.Autowired;
+import jakarta.transaction.Transactional;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -14,10 +14,17 @@ public class AccountService {
         this.repo = repo;
     }
 
-    public void transfer(Account fromAcc, Account toAcc, BigDecimal amount) {
-        if (fromAcc.getAccountNo().equals(toAcc.getAccountNo())) {
+    @Transactional
+    public void transferInitiate(String fromAccNo, String toAccNo, BigDecimal amount){
+        if (fromAccNo.equals(toAccNo)) {
             throw new IllegalArgumentException("Can not transfer to the same account");
         }
+        Account fromAcc = repo.findById(fromAccNo).orElseThrow();
+        Account toAcc = repo.findById(toAccNo).orElseThrow();
+        applyTransfer(fromAcc, toAcc, amount);
+    }
+
+    private void applyTransfer(Account fromAcc, Account toAcc, BigDecimal amount) {
 
         if (isNotFrozen(fromAcc) && isNotFrozen(toAcc)) {
             fromAcc.debit(amount);
@@ -32,9 +39,5 @@ public class AccountService {
 
     public boolean isNotFrozen(Account account) {
         return !account.getStatus().equals(AccountStatus.FROZEN);
-    }
-
-    public boolean accountExist(Account account){
-        return !repo.findById(account.getAccountNo()).isEmpty();
     }
 }

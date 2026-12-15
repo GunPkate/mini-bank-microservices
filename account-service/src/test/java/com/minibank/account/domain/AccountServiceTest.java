@@ -1,34 +1,60 @@
 package com.minibank.account.domain;
 
+import com.minibank.account.TestcontainersConfiguration;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 
 import java.math.BigDecimal;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.AssertionsForClassTypes.assertThatThrownBy;
-import static org.mockito.Mockito.mock;
 
+@SpringBootTest
+@Import(TestcontainersConfiguration.class)
 class AccountServiceTest {
 
-    private final AccountRepo repo = mock(AccountRepo.class);           // Mockito
-    private final AccountService service = new AccountService(repo);
+    @Autowired AccountService service;
+    @Autowired AccountRepo repo;
 
-    @Test
-    void transferMovesMoneyBetweenAccounts() {
-        Account accA = new Account("1234567890", new BigDecimal("1000.00"));
-        Account accB = new Account("0123456789", new BigDecimal("1000.00"));
-        service.transfer(accA, accB, new BigDecimal("500.00"));
-        assertThat(accA.getBalance()).isEqualByComparingTo("500.00");
-        assertThat(accB.getBalance()).isEqualByComparingTo("1500.00");
+    @BeforeEach
+    void cleanUp() {
+        repo.deleteAll();
     }
 
     @Test
-    void failedTransferLeavesBothBalancesUnchanged() {
-        Account accA = new Account("1234567890", new BigDecimal("1000.00"));
-        Account accB = new Account("0123456789", new BigDecimal("1000.00"));
-        accA.freezeAccount();
-        assertThatThrownBy(() -> service.transfer(accA, accB, new BigDecimal("500.00"))).isInstanceOf(IllegalArgumentException.class);
-        assertThat(accA.getBalance()).isEqualByComparingTo("1000.00");
-        assertThat(accB.getBalance()).isEqualByComparingTo("1000.00");
+    void transferMovesMoneyBetweenAccounts() {
+        repo.save(new Account("1111111111", new BigDecimal("1000.00")));
+        repo.save(new Account("2222222222", new BigDecimal("1000.00")));
+
+        service.transferInitiate("1111111111", "2222222222", new BigDecimal("500.00"));
+
+        assertThat(repo.findById("1111111111").orElseThrow().getBalance()).isEqualByComparingTo("500.00");
+        assertThat(repo.findById("2222222222").orElseThrow().getBalance()).isEqualByComparingTo("1500.00");
+    }
+
+    @Test
+    void failedTransferRollsBack() {
+        Account frozen = new Account("1111111111", new BigDecimal("1000.00"));
+        frozen.freezeAccount();
+        repo.save(frozen);
+        repo.save(new Account("2222222222", new BigDecimal("1000.00")));
+
+        assertThatThrownBy(() -> service.transferInitiate("1111111111", "2222222222", new BigDecimal("500.00")))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        assertThat(repo.findById("1111111111").orElseThrow().getBalance()).isEqualByComparingTo("1000.00");
+        assertThat(repo.findById("2222222222").orElseThrow().getBalance()).isEqualByComparingTo("1000.00");
+    }
+
+    @Test
+    void failedTransferSameAccount() {
+        repo.save(new Account("2222222222", new BigDecimal("1000.00")));
+        assertThatThrownBy(() -> service.transferInitiate("2222222222", "2222222222", new BigDecimal("500.00")))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        assertThat(repo.findById("2222222222").orElseThrow().getBalance()).isEqualByComparingTo("1000.00");
     }
 }
