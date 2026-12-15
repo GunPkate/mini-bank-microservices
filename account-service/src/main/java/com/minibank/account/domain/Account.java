@@ -1,12 +1,22 @@
 package com.minibank.account.domain;
-
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
 import java.math.BigDecimal;
 
+@Entity
+@Table(name = "account")
 public class Account {
 
-    private final String number;
+    @Id
+    private String number;
+    @Column(nullable = false, precision = 19, scale = 2)
     private BigDecimal balance;
+    @Column
     private AccountStatus status;
+
+    protected Account() {}
 
     public Account(String number, BigDecimal openingBalance) {
         this.number = number;

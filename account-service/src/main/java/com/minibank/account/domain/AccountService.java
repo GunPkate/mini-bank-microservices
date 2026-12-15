@@ -1,11 +1,18 @@
 package com.minibank.account.domain;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 
 @Service
 public class AccountService {
+
+    private final AccountRepo repo;
+
+    public AccountService(AccountRepo repo) {
+        this.repo = repo;
+    }
 
     public void transfer(Account fromAcc, Account toAcc, BigDecimal amount) {
         if (fromAcc.getAccountNo().equals(toAcc.getAccountNo())) {
@@ -25,5 +32,9 @@ public class AccountService {
 
     public boolean isNotFrozen(Account account) {
         return !account.getStatus().equals(AccountStatus.FROZEN);
+    }
+
+    public boolean accountExist(Account account){
+        return !repo.findById(account.getAccountNo()).isEmpty();
     }
 }

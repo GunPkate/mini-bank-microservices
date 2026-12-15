@@ -8,12 +8,12 @@ import java.math.BigDecimal;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.AssertionsForClassTypes.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
 
-@SpringBootTest
 class AccountTest {
 
-    @Autowired
-    AccountService service;
+    private final AccountRepo repo = mock(AccountRepo.class);           // Mockito
+    private final AccountService service = new AccountService(repo);
 
     @Test
     void debitReducesBalance() {
