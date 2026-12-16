@@ -19,8 +19,8 @@ public class AccountService {
         if (fromAccNo.equals(toAccNo)) {
             throw new IllegalArgumentException("Can not transfer to the same account");
         }
-        Account fromAcc = repo.findById(fromAccNo).orElseThrow();
-        Account toAcc = repo.findById(toAccNo).orElseThrow();
+        Account fromAcc = repo.findForUpdate(fromAccNo).orElseThrow();
+        Account toAcc = repo.findForUpdate(toAccNo).orElseThrow();
         applyTransfer(fromAcc, toAcc, amount);
     }
 
