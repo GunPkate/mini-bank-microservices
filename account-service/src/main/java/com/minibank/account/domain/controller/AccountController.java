@@ -5,6 +5,7 @@ import com.minibank.account.domain.AccountRepo;
 import com.minibank.account.domain.AccountService;
 import com.minibank.account.domain.dto.AccountResponse;
 import com.minibank.account.domain.dto.CreateAccountRequest;
+import com.minibank.account.domain.exception.subexception.AccountNotFoundException;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -30,7 +31,7 @@ public class AccountController {
 
     @RequestMapping(value = "v1/accounts/{number}", method = RequestMethod.GET)
     public AccountResponse getAccount(@PathVariable String number){
-        Account account = accountRepo.findById(number).orElseThrow();
+        Account account = accountRepo.findById(number).orElseThrow(()-> new AccountNotFoundException(number));
         return AccountResponse.genAccResponse(account);
     }
 }
