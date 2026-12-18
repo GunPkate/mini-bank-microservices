@@ -18,8 +18,10 @@ import static org.assertj.core.api.AssertionsForClassTypes.assertThatThrownBy;
 @Import(TestcontainersConfiguration.class)
 class AccountServiceTest {
 
-    @Autowired AccountService service;
-    @Autowired AccountRepo repo;
+    @Autowired
+    AccountService service;
+    @Autowired
+    AccountRepo repo;
 
     @BeforeEach
     void cleanUp() {
@@ -58,5 +60,12 @@ class AccountServiceTest {
                 .isInstanceOf(SameAccountTransferException.class);
 
         assertThat(repo.findById("2222222222").orElseThrow().getBalance()).isEqualByComparingTo("1000.00");
+    }
+
+    @Test
+    void openAccountSaveWithGeneratedValidNumber() {
+        Account acc = service.openAccount("cust-001", AccountType.FIXED, new BigDecimal("1000.00"));
+        assertThat(LuhnAccountNumberGenerator.isValid(acc.getAccountNo())).isTrue();
+        assertThat(repo.findById(acc.getAccountNo())).isPresent();
     }
 }

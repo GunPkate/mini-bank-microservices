@@ -4,7 +4,7 @@ import com.minibank.account.domain.exception.subexception.AccountFrozenException
 import com.minibank.account.domain.exception.subexception.AccountNotFoundException;
 import com.minibank.account.domain.exception.subexception.SameAccountTransferException;
 import com.minibank.account.domain.helper.AccountNumberGenerator;
-import jakarta.transaction.Transactional;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -24,10 +24,15 @@ public class AccountService {
         if (fromAccNo.equals(toAccNo)) {
             throw new SameAccountTransferException(fromAccNo);
         }
-        Account fromAcc = repo.findForUpdate(fromAccNo)
-                .orElseThrow(() -> new AccountNotFoundException(fromAccNo));
-        Account toAcc = repo.findForUpdate(toAccNo)
-                .orElseThrow(() -> new AccountNotFoundException(toAccNo));
+
+
+        // Always lock the smaller account number first, so opposite transfers can't deadlock
+        boolean fromFirst = fromAccNo.compareTo(toAccNo) < 0;
+        Account first  = loadForUpdate(fromFirst ? fromAccNo : toAccNo);
+        Account second = loadForUpdate(fromFirst ? toAccNo : fromAccNo);
+
+        Account fromAcc = fromFirst ? first : second;
+        Account toAcc   = fromFirst ? second : first;
         applyTransfer(fromAcc, toAcc, amount);
     }
 
@@ -46,6 +51,11 @@ public class AccountService {
 
     public boolean isNotFrozen(Account account) {
         return !account.getStatus().equals(AccountStatus.FROZEN);
+    }
+
+    private Account loadForUpdate(String accountNo) {
+        return repo.findForUpdate(accountNo)
+                .orElseThrow(() -> new AccountNotFoundException(accountNo));
     }
 
     @Transactional

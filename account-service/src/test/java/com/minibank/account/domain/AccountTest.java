@@ -29,7 +29,7 @@ class AccountTest {
     @Test
     void debitZeroOrNegativeThrows() {
         Account account = new Account("1234567890", new BigDecimal("1000.00"));
-        assertThatThrownBy(() -> account.credit(new BigDecimal("-500"))).isInstanceOf(InvalidAmountException.class);
+        assertThatThrownBy(() -> account.debit(new BigDecimal("-500"))).isInstanceOf(InvalidAmountException.class);
         assertThat(account.getBalance()).isEqualByComparingTo("1000.00");
     }
 
