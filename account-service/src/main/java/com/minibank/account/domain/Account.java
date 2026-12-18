@@ -1,5 +1,8 @@
 package com.minibank.account.domain;
 
+import com.minibank.account.domain.exception.subexception.AccountFrozenException;
+import com.minibank.account.domain.exception.subexception.InsufficientFundsException;
+import com.minibank.account.domain.exception.subexception.InvalidAmountException;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
@@ -50,7 +53,7 @@ public class Account {
 
     public static Account open(String number, String customerId, AccountType type, BigDecimal initialDeposit) {
         if(initialDeposit.compareTo(INITIAL_DEPOSIT) < 0){
-            throw new IllegalArgumentException("Initial Deposit can not be lower than 500.00");
+            throw new InvalidAmountException("initial deposit must be at least 500.00");
         }
         Account newAccount = new Account(number, initialDeposit);
         newAccount.setAccountType(type);
@@ -59,24 +62,24 @@ public class Account {
     }
 
     public void debit(BigDecimal amount) {
-        if (amount.compareTo(balance) > 0) {
-            throw new IllegalArgumentException("Amount exceed existing balance");
-        }
         if (amount.compareTo(BigDecimal.ZERO) <= 0) {
-            throw new IllegalArgumentException("Amount is Zero or Negative");
+            throw new InvalidAmountException("must be greater than zero");
         }
-        if (status.equals(AccountStatus.FROZEN)) {
-            throw new IllegalArgumentException("Account is frozen");
+        if (status == AccountStatus.FROZEN) {
+            throw new AccountFrozenException(number);
+        }
+        if (amount.compareTo(balance) > 0) {
+            throw new InsufficientFundsException(number);
         }
         balance = balance.subtract(amount);
     }
 
     public void credit(BigDecimal amount) {
         if (amount.compareTo(BigDecimal.ZERO) <= 0) {
-            throw new IllegalArgumentException("Amount is Zero or Negative");
+            throw new InvalidAmountException("must be greater than zero");
         }
         if (status.equals(AccountStatus.FROZEN)) {
-            throw new IllegalArgumentException("Account is frozen");
+            throw new AccountFrozenException(number);
         }
         balance = balance.add(amount);
     }

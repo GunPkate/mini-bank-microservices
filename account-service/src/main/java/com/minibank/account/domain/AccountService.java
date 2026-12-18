@@ -1,5 +1,8 @@
 package com.minibank.account.domain;
 
+import com.minibank.account.domain.exception.subexception.AccountFrozenException;
+import com.minibank.account.domain.exception.subexception.AccountNotFoundException;
+import com.minibank.account.domain.exception.subexception.SameAccountTransferException;
 import com.minibank.account.domain.helper.AccountNumberGenerator;
 import jakarta.transaction.Transactional;
 import org.springframework.stereotype.Service;
@@ -19,10 +22,12 @@ public class AccountService {
     @Transactional
     public void transferInitiate(String fromAccNo, String toAccNo, BigDecimal amount){
         if (fromAccNo.equals(toAccNo)) {
-            throw new IllegalArgumentException("Can not transfer to the same account");
+            throw new SameAccountTransferException(fromAccNo);
         }
-        Account fromAcc = repo.findForUpdate(fromAccNo).orElseThrow();
-        Account toAcc = repo.findForUpdate(toAccNo).orElseThrow();
+        Account fromAcc = repo.findForUpdate(fromAccNo)
+                .orElseThrow(() -> new AccountNotFoundException(fromAccNo));
+        Account toAcc = repo.findForUpdate(toAccNo)
+                .orElseThrow(() -> new AccountNotFoundException(toAccNo));
         applyTransfer(fromAcc, toAcc, amount);
     }
 
@@ -32,9 +37,9 @@ public class AccountService {
             fromAcc.debit(amount);
             toAcc.credit(amount);
         } else if (!isNotFrozen(fromAcc)) {
-            throw new IllegalArgumentException("Target Account is frozen");
+            throw new AccountFrozenException(fromAcc.getAccountNo());
         } else if (!isNotFrozen(toAcc)) {
-            throw new IllegalArgumentException("Your Account is frozen");
+            throw new AccountFrozenException(toAcc.getAccountNo());
         }
 
     }

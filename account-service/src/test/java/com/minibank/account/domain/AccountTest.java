@@ -1,5 +1,8 @@
 package com.minibank.account.domain;
 
+import com.minibank.account.domain.exception.subexception.AccountFrozenException;
+import com.minibank.account.domain.exception.subexception.InsufficientFundsException;
+import com.minibank.account.domain.exception.subexception.InvalidAmountException;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
@@ -19,14 +22,14 @@ class AccountTest {
     @Test
     void debitMoreThanBalanceThrows() {
         Account account = new Account("1234567890", new BigDecimal("1000.00"));
-        assertThatThrownBy(() -> account.debit(new BigDecimal("1000.01"))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> account.debit(new BigDecimal("1000.01"))).isInstanceOf(InsufficientFundsException.class);
         assertThat(account.getBalance()).isEqualByComparingTo("1000.00");
     }
 
     @Test
     void debitZeroOrNegativeThrows() {
         Account account = new Account("1234567890", new BigDecimal("1000.00"));
-        assertThatThrownBy(() -> account.credit(new BigDecimal("-500"))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> account.credit(new BigDecimal("-500"))).isInstanceOf(InvalidAmountException.class);
         assertThat(account.getBalance()).isEqualByComparingTo("1000.00");
     }
 
@@ -41,7 +44,7 @@ class AccountTest {
     void frozenAccountCannotBeDebited() {
         Account account = new Account("1234567890", new BigDecimal("1000.00"));
         account.freezeAccount();
-        assertThatThrownBy(() -> account.debit(new BigDecimal("500.00"))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> account.debit(new BigDecimal("500.00"))).isInstanceOf(AccountFrozenException.class);
         assertThat(account.getBalance()).isEqualByComparingTo("1000.00");
     }
 

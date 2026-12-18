@@ -1,10 +1,9 @@
 package com.minibank.account.domain.exception;
 
-public class DomainException extends RuntimeException {
-
+public abstract class DomainException extends RuntimeException {
     private final String code;
 
-    protected DomainException(String message, String code) {
+    protected DomainException(String code, String message) {
         super(message);
         this.code = code;
     }

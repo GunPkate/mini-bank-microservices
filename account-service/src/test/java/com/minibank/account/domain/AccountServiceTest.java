@@ -1,6 +1,8 @@
 package com.minibank.account.domain;
 
 import com.minibank.account.TestcontainersConfiguration;
+import com.minibank.account.domain.exception.subexception.AccountFrozenException;
+import com.minibank.account.domain.exception.subexception.SameAccountTransferException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -43,7 +45,7 @@ class AccountServiceTest {
         repo.save(new Account("2222222222", new BigDecimal("1000.00")));
 
         assertThatThrownBy(() -> service.transferInitiate("1111111111", "2222222222", new BigDecimal("500.00")))
-                .isInstanceOf(IllegalArgumentException.class);
+                .isInstanceOf(AccountFrozenException.class);
 
         assertThat(repo.findById("1111111111").orElseThrow().getBalance()).isEqualByComparingTo("1000.00");
         assertThat(repo.findById("2222222222").orElseThrow().getBalance()).isEqualByComparingTo("1000.00");
@@ -53,7 +55,7 @@ class AccountServiceTest {
     void failedTransferSameAccount() {
         repo.save(new Account("2222222222", new BigDecimal("1000.00")));
         assertThatThrownBy(() -> service.transferInitiate("2222222222", "2222222222", new BigDecimal("500.00")))
-                .isInstanceOf(IllegalArgumentException.class);
+                .isInstanceOf(SameAccountTransferException.class);
 
         assertThat(repo.findById("2222222222").orElseThrow().getBalance()).isEqualByComparingTo("1000.00");
     }
