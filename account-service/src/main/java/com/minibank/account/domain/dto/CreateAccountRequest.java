@@ -16,7 +16,7 @@ public record CreateAccountRequest(
         AccountType accountType,
 
         @NotNull
-        @DecimalMin("0.00")
+        @DecimalMin("500.00")
         @Digits(integer = 17, fraction = 2)
         BigDecimal initialDeposit
 ) {}

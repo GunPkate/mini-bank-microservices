@@ -65,4 +65,8 @@ public class AccountService {
         return repo.save(newAccount);
     }
 
+    @Transactional(readOnly = true)
+    public Account getAccount(String number) {
+        return repo.findById(number).orElseThrow(()-> new AccountNotFoundException(number));
+    }
 }
