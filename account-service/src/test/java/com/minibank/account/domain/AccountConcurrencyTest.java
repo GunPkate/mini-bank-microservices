@@ -12,7 +12,10 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.*;
+import java.util.stream.IntStream;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest
@@ -97,5 +100,21 @@ public class AccountConcurrencyTest {
         assertThat(failures).isEmpty();
         assertThat(balanceOf(accA.getAccountNo())).isEqualByComparingTo("10000.00");
         assertThat(balanceOf(accB.getAccountNo())).isEqualByComparingTo("10000.00");
+    }
+
+    @Test
+    void parallelAccountOpeningGivesUniqueValidNumbers() throws Exception {
+        Set<String> numbers = ConcurrentHashMap.newKeySet();
+
+        List<Runnable> tasks = IntStream.range(0, 20)
+                .mapToObj(i -> (Runnable) () -> numbers.add(
+                        accountService.openAccount("cust-" + i, AccountType.SAVINGS, new BigDecimal("500.00"))
+                                .getAccountNo()))
+                .toList();
+
+        assertThat(runConcurrently(tasks)).isEmpty();
+        assertThat(numbers)
+                .hasSize(20)                                          // no duplicates
+                .allMatch(LuhnAccountNumberGenerator::isValid);       // every number has a correct check digit
     }
 }
