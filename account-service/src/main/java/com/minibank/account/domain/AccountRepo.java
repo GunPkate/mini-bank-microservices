@@ -14,4 +14,7 @@ public interface AccountRepo extends CrudRepository<Account, String> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select a from Account a where a.number = :number")
     Optional<Account> findForUpdate(@Param("number") String number);
+
+    @Query(value = "SELECT nextval('account_number_seq')", nativeQuery = true)
+    long nextAccountSequence();
 }

@@ -1,5 +1,6 @@
 package com.minibank.account.domain;
 
+import com.minibank.account.domain.helper.AccountNumberGenerator;
 import jakarta.transaction.Transactional;
 import org.springframework.stereotype.Service;
 
@@ -9,9 +10,10 @@ import java.math.BigDecimal;
 public class AccountService {
 
     private final AccountRepo repo;
-
-    public AccountService(AccountRepo repo) {
+    private final AccountNumberGenerator accountNumberGenerator;
+    public AccountService(AccountRepo repo, AccountNumberGenerator accountNumberGenerator) {
         this.repo = repo;
+        this.accountNumberGenerator = accountNumberGenerator;
     }
 
     @Transactional
@@ -40,4 +42,12 @@ public class AccountService {
     public boolean isNotFrozen(Account account) {
         return !account.getStatus().equals(AccountStatus.FROZEN);
     }
+
+    @Transactional
+    public Account openAccount(String customerId, AccountType accountType, BigDecimal initialDeposit) {
+        String accNo = accountNumberGenerator.next();
+        Account newAccount = Account.open(accNo, customerId, accountType, initialDeposit);
+        return repo.save(newAccount);
+    }
+
 }
