@@ -1,0 +1,28 @@
+server:
+  port: 8082
+
+spring:
+  application:
+    name: transfer-service
+  datasource:
+    url: jdbc:postgresql://localhost:5432/transfer_db
+    username: minibank
+    password: minibank
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate      # Flyway owns the schema
+  # Legacy property names (Boot 2.x). Boot 3+ renames these to spring.data.redis.*
+  redis:
+    host: localhost
+    port: 6379
+
+# Where account-service runs (used by AccountClient in step 5)
+account-service:
+  base-url: http://localhost:8080
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

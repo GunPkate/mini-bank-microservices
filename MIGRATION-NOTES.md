@@ -1,0 +1,26 @@
+# Migration notes: transfer-service (Boot 2.7 / Java 11 → Boot 4 / Java 21)
+
+transfer-service starts on Spring Boot 2.7.18 and Java 11 on purpose, to practise a real two-hop migration later:
+Boot 2.7 → 3.5 (Java 17), then 3.5 → 4.x (Java 21). Every legacy choice is logged here as it is made.
+
+## Legacy choices to migrate
+
+| Area | Boot 2.7 / Java 11 (now) | Target (Boot 4 / Java 21) | Found in |
+| --- | --- | --- | --- |
+| Persistence API | `javax.persistence.*` | `jakarta.persistence.*` | entities |
+| Validation API | `javax.validation.*` | `jakarta.validation.*` | DTOs, controllers |
+| Redis properties | `spring.redis.*` | `spring.data.redis.*` | application.yml |
+| Testcontainers wiring | `@DynamicPropertySource` | `@ServiceConnection` | AbstractIntegrationTest |
+| Testcontainers version | 1.21.4 (1.x line) | 2.x (new module packages) | pom.xml |
+| Mocking Spring beans | `@MockBean` | `@MockitoBean` | tests |
+| HTTP client | `RestTemplate` | `RestClient` | AccountClient |
+| DTOs | Classes with getters (no records in Java 11) | Records | dto package |
+| Strings | Concatenation (no text blocks in Java 11) | Text blocks | tests |
+| Hibernate | 5.6 | 7.x | ORM |
+| Flyway | 8.5 (warns that Postgres 16 is newer than it officially supports) | Current Flyway + `spring-boot-starter-flyway` | pom.xml |
+
+## Log
+
+| Date | Change | Problem hit | Fix |
+| --- | --- | --- | --- |
+| 2026-12-19 | Created transfer-service on Boot 2.7.18 / Java 11 | | |
