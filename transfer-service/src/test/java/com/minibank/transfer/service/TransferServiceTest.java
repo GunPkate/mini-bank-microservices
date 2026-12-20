@@ -6,6 +6,7 @@ import com.minibank.transfer.domain.Transfer;
 import com.minibank.transfer.domain.TransferStatus;
 import com.minibank.transfer.exception.IdempotencyKeyReusedException;
 import com.minibank.transfer.exception.RequestInProgressException;
+import com.minibank.transfer.exception.TransferNotFoundException;
 import com.minibank.transfer.idempotency.IdempotencyStore;
 import com.minibank.transfer.repo.TransferRepository;
 import org.junit.jupiter.api.Test;
@@ -15,6 +16,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Optional;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -119,5 +121,13 @@ class TransferServiceTest {
         assertThatThrownBy(() -> service.createTransfer(KEY, FROM, TO, AMOUNT))
                 .isInstanceOf(RequestInProgressException.class);
         then(repository).should(never()).save(any(Transfer.class));
+    }
+
+    @Test
+    void unknownTransferIdIsNotFound() {
+        UUID id = UUID.randomUUID();
+        given(repository.findById(id)).willReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.getTransfer(id)).isInstanceOf(TransferNotFoundException.class);
     }
 }

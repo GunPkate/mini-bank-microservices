@@ -5,6 +5,7 @@ import com.minibank.transfer.client.AccountTransferResult;
 import com.minibank.transfer.domain.Transfer;
 import com.minibank.transfer.exception.IdempotencyKeyReusedException;
 import com.minibank.transfer.exception.RequestInProgressException;
+import com.minibank.transfer.exception.TransferNotFoundException;
 import com.minibank.transfer.idempotency.IdempotencyStore;
 import com.minibank.transfer.repo.TransferRepository;
 import org.springframework.stereotype.Service;
@@ -12,6 +13,7 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.util.Optional;
+import java.util.UUID;
 
 @Service
 public class TransferService {
@@ -55,6 +57,10 @@ public class TransferService {
         AccountTransferResult result = accountClient.transfer(from, to, amount);
         applyOutcome(transfer, result);
         return repository.save(transfer);
+    }
+
+    public Transfer getTransfer(UUID id) {
+        return repository.findById(id).orElseThrow(() -> new TransferNotFoundException(id));
     }
 
     private void applyOutcome(Transfer transfer, AccountTransferResult result) {
