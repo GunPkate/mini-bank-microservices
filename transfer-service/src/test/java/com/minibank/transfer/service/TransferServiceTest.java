@@ -1,6 +1,9 @@
 package com.minibank.transfer.service;
 
+import com.minibank.transfer.client.AccountClient;
+import com.minibank.transfer.client.AccountTransferResult;
 import com.minibank.transfer.domain.Transfer;
+import com.minibank.transfer.domain.TransferStatus;
 import com.minibank.transfer.exception.IdempotencyKeyReusedException;
 import com.minibank.transfer.exception.RequestInProgressException;
 import com.minibank.transfer.idempotency.IdempotencyStore;
@@ -19,6 +22,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.Mockito.mock;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.never;
 
 class TransferServiceTest {
@@ -30,19 +35,59 @@ class TransferServiceTest {
 
     private final TransferRepository repository = mock(TransferRepository.class);
     private final IdempotencyStore idempotencyStore = mock(IdempotencyStore.class);
+    private final AccountClient accountClient = mock(AccountClient.class);
     private final Clock clock = Clock.fixed(Instant.parse("2026-12-19T01:00:00Z"), ZoneOffset.UTC);
-    private final TransferService service = new TransferService(repository, idempotencyStore, clock);
+    private final TransferService service = new TransferService(repository, idempotencyStore, accountClient, clock);
 
-    @Test
-    void newKeyCreatesPendingTransfer() {
+    /** New key, key acquired, save returns what it is given, and account-service answers with the given result. */
+    private void newTransferWith(AccountTransferResult accountServiceAnswer) {
         given(repository.findByIdempotencyKey(KEY)).willReturn(Optional.empty());
         given(idempotencyStore.tryAcquire(KEY)).willReturn(true);
         given(repository.save(any(Transfer.class))).willAnswer(inv -> inv.getArgument(0));
+        given(accountClient.transfer(FROM, TO, AMOUNT)).willReturn(accountServiceAnswer);
+    }
+
+    @Test
+    void newKeyCallsAccountServiceAndCompletes() {
+        newTransferWith(AccountTransferResult.completed());
 
         Transfer result = service.createTransfer(KEY, FROM, TO, AMOUNT);
 
         assertThat(result.getIdempotencyKey()).isEqualTo(KEY);
-        then(repository).should().save(any(Transfer.class));
+        assertThat(result.getStatus()).isEqualTo(TransferStatus.COMPLETED);
+        then(accountClient).should().transfer(FROM, TO, AMOUNT);
+    }
+
+    @Test
+    void rejectedByAccountServiceMarksFailedWithCode() {
+        newTransferWith(AccountTransferResult.rejected("INSUFFICIENT_FUNDS"));
+
+        Transfer result = service.createTransfer(KEY, FROM, TO, AMOUNT);
+
+        assertThat(result.getStatus()).isEqualTo(TransferStatus.FAILED);
+        assertThat(result.getFailureCode()).isEqualTo("INSUFFICIENT_FUNDS");
+    }
+
+    @Test
+    void noReliableAnswerMarksUnknownAndKeepsTheKey() {
+        newTransferWith(AccountTransferResult.unknown("ACCOUNT_SERVICE_TIMEOUT"));
+
+        Transfer result = service.createTransfer(KEY, FROM, TO, AMOUNT);
+
+        assertThat(result.getStatus()).isEqualTo(TransferStatus.UNKNOWN);
+        then(idempotencyStore).should(never()).release(anyString());   // a retry must not move money twice
+    }
+
+    @Test
+    void failedInitialSaveReleasesKeyAndSkipsAccountService() {
+        given(repository.findByIdempotencyKey(KEY)).willReturn(Optional.empty());
+        given(idempotencyStore.tryAcquire(KEY)).willReturn(true);
+        willThrow(new IllegalStateException("database down")).given(repository).save(any(Transfer.class));
+
+        assertThatThrownBy(() -> service.createTransfer(KEY, FROM, TO, AMOUNT))
+                .isInstanceOf(IllegalStateException.class);
+        then(idempotencyStore).should().release(KEY);
+        then(accountClient).shouldHaveNoInteractions();
     }
 
     @Test
@@ -54,6 +99,7 @@ class TransferServiceTest {
 
         assertThat(result.getId()).isEqualTo(existing.getId());
         then(repository).should(never()).save(any(Transfer.class));     // no second transfer
+        then(accountClient).shouldHaveNoInteractions();                  // and no second money movement
     }
 
     @Test

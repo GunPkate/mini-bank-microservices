@@ -1,5 +1,7 @@
 package com.minibank.transfer.service;
 
+import com.minibank.transfer.client.AccountClient;
+import com.minibank.transfer.client.AccountTransferResult;
 import com.minibank.transfer.domain.Transfer;
 import com.minibank.transfer.exception.IdempotencyKeyReusedException;
 import com.minibank.transfer.exception.RequestInProgressException;
@@ -16,11 +18,14 @@ public class TransferService {
 
     private final TransferRepository repository;
     private final IdempotencyStore idempotencyStore;
+    private final AccountClient accountClient;
     private final Clock clock;
 
-    public TransferService(TransferRepository repository, IdempotencyStore idempotencyStore, Clock clock) {
+    public TransferService(TransferRepository repository, IdempotencyStore idempotencyStore,
+                           AccountClient accountClient, Clock clock) {
         this.repository = repository;
         this.idempotencyStore = idempotencyStore;
+        this.accountClient = accountClient;
         this.clock = clock;
     }
 
@@ -36,13 +41,34 @@ public class TransferService {
             throw new RequestInProgressException(key);
         }
 
+        // 3. Record the transfer as PENDING before calling out (its own commit, no transaction spans HTTP)
+        Transfer transfer;
         try {
-            Transfer transfer = Transfer.initiate(key, from, to, amount, clock);
-            return repository.save(transfer);
-            // Step 5: call account-service here, then markCompleted / markFailed
+            transfer = repository.save(Transfer.initiate(key, from, to, amount, clock));
         } catch (RuntimeException e) {
             idempotencyStore.release(key);     // nothing saved, so the client may retry with the same key
             throw e;
+        }
+        // From here on the PENDING row protects against duplicates, so the key is never released
+
+        // 4. Ask account-service to move the money and record the outcome
+        AccountTransferResult result = accountClient.transfer(from, to, amount);
+        applyOutcome(transfer, result);
+        return repository.save(transfer);
+    }
+
+    private void applyOutcome(Transfer transfer, AccountTransferResult result) {
+        switch (result.getOutcome()) {
+            case COMPLETED:
+                transfer.markCompleted(clock);
+                break;
+            case REJECTED:
+                transfer.markFailed(result.getCode(), clock);
+                break;
+            default:
+                // money may have moved: keep the record and reconcile later, never retry blindly
+                transfer.markUnknown(clock);
+                break;
         }
     }
 

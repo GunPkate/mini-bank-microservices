@@ -1,0 +1,116 @@
+package com.minibank.transfer.client;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.client.RestClientTest;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.web.client.MockRestServiceServer;
+
+import java.math.BigDecimal;
+import java.net.ConnectException;
+import java.net.SocketTimeoutException;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
+
+/** Only AccountClient + a fake HTTP server; nothing goes over the network. */
+@RestClientTest(AccountClient.class)
+@TestPropertySource(properties = "account-service.base-url=http://account-service")
+class AccountClientTest {
+
+    private static final String URL = "/v1/transfers";
+
+    @Autowired
+    AccountClient client;
+
+    @Autowired
+    MockRestServiceServer server;
+
+    private AccountTransferResult call() {
+        return client.transfer("1000000008", "1000000016", new BigDecimal("300.00"));
+    }
+
+    @Test
+    void successIsCompletedAndSendsTheRightBody() {
+        server.expect(requestTo(URL))
+              .andExpect(method(HttpMethod.POST))
+              .andExpect(jsonPath("$.fromAccountNo").value("1000000008"))
+              .andExpect(jsonPath("$.toAccountNo").value("1000000016"))
+              .andExpect(jsonPath("$.amount").value(300.00))
+              .andRespond(withSuccess("{\"status\":\"COMPLETED\"}", MediaType.APPLICATION_JSON));
+
+        assertThat(call().getOutcome()).isEqualTo(AccountTransferResult.Outcome.COMPLETED);
+        server.verify();
+    }
+
+    @Test
+    void insufficientFundsIsRejectedWithCode() {
+        server.expect(requestTo(URL))
+              .andRespond(withStatus(HttpStatus.UNPROCESSABLE_ENTITY)
+                      .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                      .body("{\"status\":422,\"code\":\"INSUFFICIENT_FUNDS\"}"));
+
+        AccountTransferResult result = call();
+
+        assertThat(result.getOutcome()).isEqualTo(AccountTransferResult.Outcome.REJECTED);
+        assertThat(result.getCode()).isEqualTo("INSUFFICIENT_FUNDS");
+    }
+
+    @Test
+    void unknownAccountIsRejectedWithCode() {
+        server.expect(requestTo(URL))
+              .andRespond(withStatus(HttpStatus.NOT_FOUND)
+                      .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                      .body("{\"status\":404,\"code\":\"ACCOUNT_NOT_FOUND\"}"));
+
+        assertThat(call().getCode()).isEqualTo("ACCOUNT_NOT_FOUND");
+    }
+
+    @Test
+    void clientErrorWithoutCodeFallsBackToHttpStatus() {
+        server.expect(requestTo(URL)).andRespond(withStatus(HttpStatus.BAD_REQUEST));
+
+        AccountTransferResult result = call();
+
+        assertThat(result.getOutcome()).isEqualTo(AccountTransferResult.Outcome.REJECTED);
+        assertThat(result.getCode()).isEqualTo("HTTP_400");
+    }
+
+    @Test
+    void serverErrorIsUnknown() {
+        server.expect(requestTo(URL)).andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR));
+
+        assertThat(call().getOutcome()).isEqualTo(AccountTransferResult.Outcome.UNKNOWN);
+    }
+
+    @Test
+    void readTimeoutIsUnknown() {
+        server.expect(requestTo(URL)).andRespond(request -> {
+            throw new SocketTimeoutException("Read timed out");
+        });
+
+        AccountTransferResult result = call();
+
+        assertThat(result.getOutcome()).isEqualTo(AccountTransferResult.Outcome.UNKNOWN);
+        assertThat(result.getCode()).isEqualTo("ACCOUNT_SERVICE_TIMEOUT");
+    }
+
+    @Test
+    void connectionRefusedIsRejected() {
+        server.expect(requestTo(URL)).andRespond(request -> {
+            throw new ConnectException("Connection refused");
+        });
+
+        AccountTransferResult result = call();
+
+        assertThat(result.getOutcome()).isEqualTo(AccountTransferResult.Outcome.REJECTED);
+        assertThat(result.getCode()).isEqualTo("ACCOUNT_SERVICE_UNAVAILABLE");
+    }
+}

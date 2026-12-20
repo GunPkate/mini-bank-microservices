@@ -1,0 +1,89 @@
+package com.minibank.transfer.client;
+
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.web.client.RestTemplateBuilder;
+import org.springframework.stereotype.Component;
+import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.HttpServerErrorException;
+import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.RestTemplate;
+
+import java.math.BigDecimal;
+import java.net.ConnectException;
+import java.time.Duration;
+import java.util.HashMap;
+import java.util.Map;
+
+/**
+ * Calls account-service to move money and turns every possible answer into one of three outcomes.
+ * The important distinction: a refused connection means the request never arrived (safe to fail),
+ * while a read timeout or 5xx means it may have been processed (UNKNOWN, must be reconciled).
+ */
+@Component
+public class AccountClient {
+
+    private static final Logger log = LoggerFactory.getLogger(AccountClient.class);
+
+    private final RestTemplate restTemplate;
+    private final ObjectMapper objectMapper;
+
+    public AccountClient(RestTemplateBuilder builder,
+                         ObjectMapper objectMapper,
+                         @Value("${account-service.base-url}") String baseUrl) {
+        this.restTemplate = builder
+                .rootUri(baseUrl)
+                .setConnectTimeout(Duration.ofSeconds(2))   // unreachable -> fail fast
+                .setReadTimeout(Duration.ofSeconds(5))      // no answer in time -> UNKNOWN
+                .build();
+        this.objectMapper = objectMapper;
+    }
+
+    public AccountTransferResult transfer(String from, String to, BigDecimal amount) {
+        Map<String, Object> body = new HashMap<>();
+        body.put("fromAccountNo", from);
+        body.put("toAccountNo", to);
+        body.put("amount", amount);
+
+        try {
+            restTemplate.postForEntity("/v1/transfers", body, String.class);
+            return AccountTransferResult.completed();
+
+        } catch (HttpClientErrorException e) {
+            // 4xx: account-service refused it, nothing moved
+            return AccountTransferResult.rejected(readCode(e.getResponseBodyAsString(), e.getRawStatusCode()));
+
+        } catch (HttpServerErrorException e) {
+            // 5xx: it may have failed before or after moving the money
+            log.warn("account-service returned {} for transfer {} -> {}", e.getRawStatusCode(), from, to);
+            return AccountTransferResult.unknown("ACCOUNT_SERVICE_ERROR");
+
+        } catch (ResourceAccessException e) {
+            if (e.getCause() instanceof ConnectException) {
+                // connection refused: the request never reached account-service
+                return AccountTransferResult.rejected("ACCOUNT_SERVICE_UNAVAILABLE");
+            }
+            // read timeout (or a connect timeout we can't distinguish): treat cautiously
+            log.warn("No response from account-service for transfer {} -> {}", from, to, e);
+            return AccountTransferResult.unknown("ACCOUNT_SERVICE_TIMEOUT");
+        }
+    }
+
+    private String readCode(String json, int status) {
+        try {
+            ErrorBody error = objectMapper.readValue(json, ErrorBody.class);
+            return error.code != null ? error.code : "HTTP_" + status;
+        } catch (Exception unreadable) {
+            return "HTTP_" + status;
+        }
+    }
+
+    /** The only field we need from account-service's ProblemDetail response. */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    static class ErrorBody {
+        public String code;
+    }
+}
