@@ -22,6 +22,8 @@
         <java.version>11</java.version>
         <!-- Boot 2.7 does not manage Testcontainers; 1.21.4+ is needed for Docker Engine 29 -->
         <testcontainers.version>1.21.4</testcontainers.version>
+        <!-- Resilience4j 1.7.x is the last line that runs on Java 8/11 (2.x needs Java 17) -->
+        <resilience4j.version>1.7.1</resilience4j.version>
     </properties>
 
     <dependencyManagement>
@@ -56,6 +58,11 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.github.resilience4j</groupId>
+            <artifactId>resilience4j-circuitbreaker</artifactId>
+            <version>${resilience4j.version}</version>
         </dependency>
         <dependency>
             <groupId>org.flywaydb</groupId>

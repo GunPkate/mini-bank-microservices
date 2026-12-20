@@ -21,6 +21,7 @@ Boot 2.7 → 3.5 (Java 17), then 3.5 → 4.x (Java 21). Every legacy choice is l
 | HTTP status names | `HttpStatus.UNPROCESSABLE_ENTITY` (422) | `HttpStatus.UNPROCESSABLE_CONTENT` | AccountClientTest |
 | Error status code | `HttpStatusCodeException.getRawStatusCode()` | `getStatusCode().value()` | AccountClient |
 | HTTP client tests | `@RestClientTest` + `MockRestServiceServer` on `RestTemplate` | same idea, bound to `RestClient` | AccountClientTest |
+| Resilience4j | 1.7.1 (`resilience4j-circuitbreaker`, last line for Java 8/11) | 2.x (Java 17+), optionally `resilience4j-spring-boot3` | pom.xml, ResilienceConfig |
 
 ## Log
 
@@ -28,3 +29,4 @@ Boot 2.7 → 3.5 (Java 17), then 3.5 → 4.x (Java 21). Every legacy choice is l
 | --- | --- | --- | --- |
 | 2026-12-19 | Created transfer-service on Boot 2.7.18 / Java 11 | | |
 | 2026-12-20 | Step 5: AccountClient (RestTemplate) + outcome mapping | Java 11 has no switch expressions or records | Classic `switch` with `break`; result as a final class |
+| 2026-12-20 | Step 6: circuit breaker around AccountClient | `@CircuitBreaker` only counts exceptions, but 4xx business refusals must not count | Used the CircuitBreaker API directly: `tryAcquirePermission` + `onSuccess`/`onError` by outcome |

@@ -1,12 +1,17 @@
 package com.minibank.transfer.client;
 
+import com.minibank.transfer.config.ResilienceConfig;
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.client.RestClientTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.web.client.ExpectedCount;
 import org.springframework.test.web.client.MockRestServiceServer;
 
 import java.math.BigDecimal;
@@ -22,6 +27,7 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 
 /** Only AccountClient + a fake HTTP server; nothing goes over the network. */
 @RestClientTest(AccountClient.class)
+@Import(ResilienceConfig.class)
 @TestPropertySource(properties = "account-service.base-url=http://account-service")
 class AccountClientTest {
 
@@ -32,6 +38,14 @@ class AccountClientTest {
 
     @Autowired
     MockRestServiceServer server;
+
+    @Autowired
+    CircuitBreaker circuitBreaker;
+
+    @BeforeEach
+    void closeCircuit() {
+        circuitBreaker.reset();   // the Spring context (and the breaker) is shared between tests
+    }
 
     private AccountTransferResult call() {
         return client.transfer("1000000008", "1000000016", new BigDecimal("300.00"));
@@ -112,5 +126,52 @@ class AccountClientTest {
 
         assertThat(result.getOutcome()).isEqualTo(AccountTransferResult.Outcome.REJECTED);
         assertThat(result.getCode()).isEqualTo("ACCOUNT_SERVICE_UNAVAILABLE");
+    }
+
+    // ---------- circuit breaker ----------
+
+    @Test
+    void repeatedServerErrorsOpenTheCircuitAndStopCalling() {
+        server.expect(ExpectedCount.times(5), requestTo(URL))
+              .andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR));
+
+        for (int i = 0; i < 5; i++) {
+            assertThat(call().getOutcome()).isEqualTo(AccountTransferResult.Outcome.UNKNOWN);
+        }
+        assertThat(circuitBreaker.getState()).isEqualTo(CircuitBreaker.State.OPEN);
+
+        AccountTransferResult sixth = call();   // must not reach the server
+
+        assertThat(sixth.getOutcome()).isEqualTo(AccountTransferResult.Outcome.REJECTED);
+        assertThat(sixth.getCode()).isEqualTo(AccountClient.CIRCUIT_OPEN);
+        server.verify();                        // exactly 5 requests were made
+    }
+
+    @Test
+    void businessRefusalsDoNotOpenTheCircuit() {
+        server.expect(ExpectedCount.times(6), requestTo(URL))
+              .andRespond(withStatus(HttpStatus.UNPROCESSABLE_ENTITY)
+                      .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                      .body("{\"code\":\"INSUFFICIENT_FUNDS\"}"));
+
+        for (int i = 0; i < 6; i++) {
+            assertThat(call().getCode()).isEqualTo("INSUFFICIENT_FUNDS");
+        }
+
+        assertThat(circuitBreaker.getState()).isEqualTo(CircuitBreaker.State.CLOSED);
+        server.verify();                        // every call reached account-service
+    }
+
+    @Test
+    void halfOpenCircuitClosesAgainAfterSuccessfulCalls() {
+        circuitBreaker.transitionToOpenState();
+        circuitBreaker.transitionToHalfOpenState();   // what happens after wait-in-open-state
+        server.expect(ExpectedCount.times(2), requestTo(URL))
+              .andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
+
+        call();
+        call();
+
+        assertThat(circuitBreaker.getState()).isEqualTo(CircuitBreaker.State.CLOSED);
     }
 }

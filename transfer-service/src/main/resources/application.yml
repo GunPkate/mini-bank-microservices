@@ -20,6 +20,12 @@ spring:
 # Where account-service runs (used by AccountClient in step 5)
 account-service:
   base-url: http://localhost:8080
+  circuit-breaker:
+    failure-rate-threshold: 50       # % of failed calls that opens the circuit
+    minimum-number-of-calls: 5       # don't judge on fewer calls than this
+    sliding-window-size: 10          # look at the last 10 calls
+    wait-in-open-state: PT10S        # stay open 10s, then let a few test calls through
+    calls-in-half-open-state: 2
 
 management:
   endpoints:
