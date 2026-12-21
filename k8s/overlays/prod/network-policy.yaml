@@ -1,0 +1,21 @@
+# Defense in depth for "only transfer-service may move money": account-service accepts traffic only
+# from transfer-service pods and the ingress controller (which routes /v1/accounts, never /v1/transfers to it).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: account-service-ingress
+spec:
+  podSelector:
+    matchLabels:
+      app: account-service
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: transfer-service
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - port: 8080

@@ -11,8 +11,8 @@ RUN mvn -q -B package -DskipTests
 
 # Stage 2: small runtime image, non-root user
 FROM eclipse-temurin:21-jre
-RUN useradd --system --create-home app
-USER app
+RUN useradd --system --uid 10001 --create-home app
+USER 10001                      # numeric: lets Kubernetes verify runAsNonRoot
 WORKDIR /app
 COPY --from=build /app/target/*.jar app.jar
 EXPOSE 8083

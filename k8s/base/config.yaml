@@ -1,0 +1,15 @@
+# Non-secret settings shared by the services. Overlays patch the values per environment.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: minibank-config
+data:
+  ACCOUNT_DB_URL: jdbc:postgresql://postgres:5432/account_db
+  TRANSFER_DB_URL: jdbc:postgresql://postgres:5432/transfer_db
+  NOTIFICATION_DB_URL: jdbc:postgresql://postgres:5432/notification_db
+  REDIS_HOST: redis
+  KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+  ACCOUNT_SERVICE_URL: http://account-service:8080
+  ISSUER_URI: http://localhost:8180/realms/minibank
+  JWKS_URI: http://keycloak:8080/realms/minibank/protocol/openid-connect/certs
+  TOKEN_URI: http://keycloak:8080/realms/minibank/protocol/openid-connect/token

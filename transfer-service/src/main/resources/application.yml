@@ -1,5 +1,6 @@
 server:
   port: 8082
+  shutdown: graceful          # finish in-flight requests on SIGTERM (default only from Boot 3.4)
 
 spring:
   application:
@@ -65,3 +66,7 @@ management:
     web:
       exposure:
         include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true        # /actuator/health/liveness and /readiness for Kubernetes

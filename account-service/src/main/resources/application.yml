@@ -17,3 +17,13 @@ spring:
         jwt:
           issuer-uri: http://localhost:8180/realms/minibank
           jwk-set-uri: http://localhost:8180/realms/minibank/protocol/openid-connect/certs
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true        # /actuator/health/liveness and /readiness for Kubernetes

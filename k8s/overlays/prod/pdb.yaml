@@ -1,0 +1,30 @@
+# Node drains / cluster upgrades may never take more than one pod of a service at a time
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: account-service
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: account-service
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: transfer-service
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: transfer-service
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: notification-service
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: notification-service

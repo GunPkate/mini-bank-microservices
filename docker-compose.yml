@@ -73,6 +73,7 @@ services:
 
   account-service:
     build: ./account-service
+    image: minibank/account-service:latest        # same name the Kubernetes manifests use
     ports:
       - "8080:8080"
     environment:
@@ -86,6 +87,7 @@ services:
 
   transfer-service:
     build: ./transfer-service
+    image: minibank/transfer-service:latest        # same name the Kubernetes manifests use
     ports:
       - "8082:8082"
     environment:
@@ -109,6 +111,7 @@ services:
 
   notification-service:
     build: ./notification-service
+    image: minibank/notification-service:latest        # same name the Kubernetes manifests use
     ports:
       - "8083:8083"
     environment:

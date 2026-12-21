@@ -1,0 +1,51 @@
+# Example production overlay. Infrastructure (Postgres, Redis, Kafka, Keycloak) is managed outside this repo;
+# Secret "minibank-secrets" is created by the platform (vault / sealed secrets) before deploy.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: minibank
+resources:
+  - ../../base
+  - hpa.yaml
+  - pdb.yaml
+  - network-policy.yaml
+  - ingress.yaml
+replicas:
+  - name: account-service
+    count: 3
+  - name: transfer-service
+    count: 3
+  - name: notification-service
+    count: 2
+patches:
+  - target:
+      kind: ConfigMap
+      name: minibank-config
+    patch: |-
+      - op: replace
+        path: /data/ACCOUNT_DB_URL
+        value: jdbc:postgresql://accounts-db.internal:5432/account_db
+      - op: replace
+        path: /data/TRANSFER_DB_URL
+        value: jdbc:postgresql://transfers-db.internal:5432/transfer_db
+      - op: replace
+        path: /data/NOTIFICATION_DB_URL
+        value: jdbc:postgresql://notifications-db.internal:5432/notification_db
+      - op: replace
+        path: /data/KAFKA_BOOTSTRAP_SERVERS
+        value: kafka-0.kafka.internal:9092,kafka-1.kafka.internal:9092,kafka-2.kafka.internal:9092
+      - op: replace
+        path: /data/ISSUER_URI
+        value: https://sso.minibank.example/realms/minibank
+      - op: replace
+        path: /data/JWKS_URI
+        value: https://sso.minibank.example/realms/minibank/protocol/openid-connect/certs
+      - op: replace
+        path: /data/TOKEN_URI
+        value: https://sso.minibank.example/realms/minibank/protocol/openid-connect/token
+images:
+  - name: minibank/account-service
+    newName: registry.example.com/minibank/account-service
+  - name: minibank/transfer-service
+    newName: registry.example.com/minibank/transfer-service
+  - name: minibank/notification-service
+    newName: registry.example.com/minibank/notification-service

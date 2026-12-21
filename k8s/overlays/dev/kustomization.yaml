@@ -1,0 +1,41 @@
+# Dev cluster (kind / minikube / Docker Desktop):  kubectl apply -k k8s/overlays/dev
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: minibank-dev
+resources:
+  - namespace.yaml
+  - ../../base
+  - ../../dev-infra
+# Dev-only credentials. In prod the Secret comes from a vault, never from git.
+secretGenerator:
+  - name: minibank-secrets
+    literals:
+      - DB_USERNAME=minibank
+      - DB_PASSWORD=minibank
+      - TRANSFER_SERVICE_CLIENT_SECRET=transfer-service-secret
+generatorOptions:
+  disableNameSuffixHash: true
+replicas:
+  - name: account-service
+    count: 1
+  - name: transfer-service
+    count: 2            # two instances: shows SKIP LOCKED outbox relay and shared Redis idempotency
+  - name: notification-service
+    count: 1
+# Local images (docker compose build) must not be pulled from a registry
+patches:
+  - target:
+      kind: Deployment
+      name: ".*-service"
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: IfNotPresent
+# Jenkins sets the tag: `kustomize edit set image minibank/<svc>=<registry>/<svc>:<git-sha>`
+images:
+  - name: minibank/account-service
+    newTag: latest
+  - name: minibank/transfer-service
+    newTag: latest
+  - name: minibank/notification-service
+    newTag: latest

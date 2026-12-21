@@ -1,0 +1,36 @@
+# Public API surface. account-service's POST /v1/transfers is deliberately NOT routed: /v1/transfers goes
+# to transfer-service. TLS terminates here.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: minibank-api
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: ["api.minibank.example"]
+      secretName: minibank-api-tls
+  rules:
+    - host: api.minibank.example
+      http:
+        paths:
+          - path: /v1/transfers
+            pathType: Prefix
+            backend:
+              service:
+                name: transfer-service
+                port:
+                  number: 8082
+          - path: /v1/accounts
+            pathType: Prefix
+            backend:
+              service:
+                name: account-service
+                port:
+                  number: 8080
+          - path: /v1/notifications
+            pathType: Prefix
+            backend:
+              service:
+                name: notification-service
+                port:
+                  number: 8083

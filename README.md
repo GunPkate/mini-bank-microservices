@@ -217,6 +217,31 @@ curl -s -d grant_type=password -d client_id=minibank-app -d username=alice -d pa
 > [!NOTE]
 > Known gap (next step): ownership is not checked yet. A `CUSTOMER` can read any account number. The fix is to store the Keycloak `sub` as the account owner and compare it in account-service.
 
+## CI/CD and Kubernetes (Stage 7)
+
+**[Jenkinsfile](Jenkinsfile)** (multibranch pipeline):
+
+```mermaid
+flowchart LR
+    I[Init<br/>tag = git sha] --> T{{"Test in parallel<br/>account JDK 21 · transfer JDK 11 · notification JDK 21<br/>mvn verify incl. Testcontainers"}}
+    T --> B[Build images<br/>registry/svc:sha] --> P[Push] --> D[Deploy to dev<br/>kustomize + kubectl apply<br/>rollout status]
+    D --> S[Smoke test<br/>/actuator/health/readiness] --> A{Approve<br/>production}
+    D -. "rollout fails" .-> U[rollout undo]
+```
+
+- Each service is tested on **its own JDK** (transfer-service still runs on 11).
+- Images are tagged with the **commit id** and promoted to production unchanged (build once, deploy many).
+- A deployment that does not become ready fails the build and is **rolled back** automatically.
+
+**[k8s/](k8s/README.md)** (kustomize): `base` (Deployments + Services + ConfigMap), `dev-infra` (dev-only Postgres, Redis, Kafka, Keycloak), `overlays/dev`, `overlays/prod` (HPA, PodDisruptionBudgets, NetworkPolicy, Ingress). Probes use Spring Boot's `/actuator/health/liveness` and `/readiness`; containers run as UID 10001 with a read-only root filesystem.
+
+```bash
+docker compose build
+kubectl create namespace minibank-dev
+kubectl -n minibank-dev create configmap keycloak-realm --from-file=infra/keycloak/minibank-realm.json
+kubectl apply -k k8s/overlays/dev
+```
+
 ## Design decisions
 
 | Decision | Why |
@@ -285,7 +310,7 @@ Concurrency tests prove that concurrent transfers cannot overdraw an account, op
 - [x] Docker images, full docker-compose stack, Postman end-to-end collection
 - [x] Kafka events with the outbox pattern, notification-service
 - [x] Keycloak + JWT security (resource servers, client credentials between services)
-- [ ] CI/CD (Jenkins), Kubernetes manifests
+- [x] CI/CD (Jenkins), Kubernetes manifests (kustomize, probes, HPA, PDB, NetworkPolicy)
 - [ ] Observability: Prometheus, Grafana, MDC correlation IDs
 - [ ] AI assistant service (Spring AI)
 - [ ] Migrate transfer-service to Boot 3.5, then 4.x

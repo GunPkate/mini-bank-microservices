@@ -1,0 +1,12 @@
+# The three mini-bank services. Secret "minibank-secrets" is NOT here: each environment provides it
+# (dev: secretGenerator with dev values; prod: created from a vault / sealed secret, never committed).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: mini-bank
+resources:
+  - config.yaml
+  - account-service.yaml
+  - transfer-service.yaml
+  - notification-service.yaml
