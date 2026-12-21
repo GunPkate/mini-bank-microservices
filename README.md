@@ -1,33 +1,56 @@
 # Mini Bank Microservices
 
-A test-driven banking backend built as microservices. The first service, **account-service**, opens accounts and moves money between them safely under concurrency.
+A test-driven banking backend built as microservices. **account-service** opens accounts and moves money between them safely under concurrency. **transfer-service** is the public entry point for transfers: it makes them idempotent, records every outcome and protects itself when account-service is slow or down.
 
-**Stack:** Java 21 · Spring Boot 4.1.3 · Spring Data JPA (Hibernate) · PostgreSQL 16 · Flyway · Testcontainers · JUnit 5 · Mockito · Docker Compose
+**Stack:** Java 21 / 11 · Spring Boot 4.1.3 / 2.7.18 · Spring Data JPA · PostgreSQL 16 · Redis 7 · Flyway · Resilience4j · Testcontainers · JUnit 5 · Mockito · Docker Compose
+
+```mermaid
+flowchart LR
+    C[Client] -- "POST /v1/transfers<br/>Idempotency-Key" --> T[transfer-service :8082<br/>Boot 2.7 / Java 11]
+    T -- "claim key (SET NX)" --> R[(Redis)]
+    T -- "transfer record" --> TDB[(transfer_db)]
+    T -- "POST /v1/transfers<br/>circuit breaker, timeouts" --> A[account-service :8080<br/>Boot 4 / Java 21]
+    A -- "SELECT ... FOR UPDATE" --> ADB[(account_db)]
+```
 
 ## Services
 
 | Service | Status | Port | Description |
 | --- | --- | --- | --- |
-| account-service | v0.1.0 | 8080 | Accounts, balances, transfers |
-| transfer-service | planned | 8082 | Transfer records, idempotency (Redis), Kafka events |
+| account-service | v0.1.0 | 8080 | Accounts, balances, the actual money movement (Boot 4.1.3, Java 21) |
+| transfer-service | v0.2.0 | 8082 | Public transfer API: idempotency, transfer records, circuit breaker (Boot 2.7.18, Java 11, migrated later on purpose: see [MIGRATION-NOTES.md](MIGRATION-NOTES.md)) |
 
 ## How to run
 
-**Prerequisites:** JDK 21, Docker Desktop
+**Prerequisites:** Docker Desktop. For running from IntelliJ: JDK 21 (account-service) and JDK 11 (transfer-service).
+
+**Everything in Docker** (from the repository root):
 
 ```bash
-# 1. Start PostgreSQL (from the repository root)
-docker compose up -d
-
-# 2. Run account-service
-cd account-service
-./mvnw spring-boot:run        # Windows: .\mvnw spring-boot:run
-
-# 3. Run the tests (Docker must be running: Testcontainers starts its own Postgres)
-./mvnw test                   # Windows: .\mvnw test
+docker compose up -d --build     # postgres, redis, account-service :8080, transfer-service :8082
+docker compose ps                # all containers running
+docker compose logs -f transfer-service
 ```
 
-Flyway creates the schema on startup (migrations in `account-service/src/main/resources/db/migration`).
+Then import [`docs/mini-bank.postman_collection.json`](docs/mini-bank.postman_collection.json) into Postman and **Run collection**: it opens two accounts, transfers through transfer-service, retries with the same key and checks that the money moved exactly once.
+
+**Infrastructure in Docker, services from IntelliJ:**
+
+```bash
+docker compose up -d postgres redis
+cd account-service  && ./mvnw spring-boot:run      # Windows: mvnw.cmd spring-boot:run
+cd transfer-service && ./mvnw spring-boot:run      # JAVA_HOME must point to JDK 11
+```
+
+**Tests** (Docker must be running: Testcontainers starts its own Postgres and Redis):
+
+```bash
+cd account-service  && ./mvnw test
+cd transfer-service && ./mvnw test
+```
+
+> [!NOTE]
+> `infra/postgres/init.sql` (creates `transfer_db`) only runs on a fresh volume. If `transfer_db` is missing, run `docker compose down -v` once.
 
 ## API (account-service)
 
@@ -77,6 +100,46 @@ All errors use [RFC 9457 Problem Details](https://www.rfc-editor.org/rfc/rfc9457
 | 422 | `INSUFFICIENT_FUNDS` | Balance too low |
 | 500 | `INTERNAL_ERROR` | Unexpected error (details only in server logs) |
 
+## API (transfer-service)
+
+| Method | Path | Description | Success | Errors |
+| --- | --- | --- | --- | --- |
+| POST | `/v1/transfers` | Create a transfer (header `Idempotency-Key` required) | 201 `COMPLETED`/`FAILED`, 202 `UNKNOWN` + `Location` | 400, 409, 422, 503 |
+| GET | `/v1/transfers/{id}` | Get a transfer | 200 | 400, 404 |
+
+```http
+POST /v1/transfers
+Idempotency-Key: 6f1c2a9e-0b7d-4d1e-9a51-3c8f2b7e4d10
+Content-Type: application/json
+
+{ "fromAccountNo": "1000000008", "toAccountNo": "1000000016", "amount": 300.00 }
+```
+
+```json
+{ "id": "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed", "status": "COMPLETED", "fromAccountNo": "1000000008",
+  "toAccountNo": "1000000016", "amount": 300.00, "createdAt": "...", "updatedAt": "..." }
+```
+
+**Outcome model.** A transfer always gets a record, and its status says what is known about the money:
+
+| Status | Meaning | HTTP |
+| --- | --- | --- |
+| `COMPLETED` | account-service confirmed the money moved | 201 |
+| `FAILED` + `failureCode` | Refused, money did **not** move (e.g. `INSUFFICIENT_FUNDS`, `ACCOUNT_SERVICE_UNAVAILABLE`, `ACCOUNT_SERVICE_CIRCUIT_OPEN`) | 201 |
+| `UNKNOWN` | Timeout or 5xx after the request was sent: the money **may** have moved. Never retried blindly; resolved by reconciliation | 202 |
+
+**Idempotency.** The client sends a unique `Idempotency-Key` per logical transfer. Retrying with the same key and body returns the first result and never moves money twice. The same key with a different body is `422 IDEMPOTENCY_KEY_REUSED`; a retry while the first request is still running is `409 REQUEST_IN_PROGRESS`.
+
+| Status | `code` | When |
+| --- | --- | --- |
+| 400 | `IDEMPOTENCY_KEY_REQUIRED` | Header missing |
+| 400 | `VALIDATION_FAILED` | Invalid body, key over 64 chars, malformed id |
+| 400 | `INVALID_TRANSFER` | Same source and target account |
+| 404 | `TRANSFER_NOT_FOUND` | Unknown transfer id |
+| 409 | `REQUEST_IN_PROGRESS` | Same key is being processed right now |
+| 422 | `IDEMPOTENCY_KEY_REUSED` | Same key, different request |
+| 503 | `SERVICE_UNAVAILABLE` | Redis is down (fail closed: no key claim, no transfer) |
+
 ## Design decisions
 
 | Decision | Why |
@@ -89,10 +152,16 @@ All errors use [RFC 9457 Problem Details](https://www.rfc-editor.org/rfc/rfc9457
 | Minimum deposit checked in the DTO **and** the domain | Fast 400 for API clients; rule still enforced for any other caller |
 | Flyway forward-only migrations, `ddl-auto: validate` | Version-controlled schema; Hibernate never changes the database |
 | Domain exceptions mapped to Problem Details | Consistent errors; no stack traces leak to clients |
+| Idempotency key claimed in Redis (`SET NX` + 24 h TTL), unique DB constraint as backstop | Fast duplicate detection across instances; still correct if Redis loses a key |
+| Three outcomes: `COMPLETED` / `FAILED` / `UNKNOWN` | A timeout is not a failure: the money may have moved, so it is never retried blindly |
+| Connection refused → `FAILED`, read timeout / 5xx → `UNKNOWN` | Only a connect error proves the request never reached account-service |
+| Resilience4j circuit breaker, API used directly | Only dependency failures open it; 4xx business refusals (insufficient funds) count as success |
+| Transfer state machine in the entity (`markCompleted`, `markFailed`, `markUnknown`) | Illegal transitions (e.g. `FAILED` → `COMPLETED`) are impossible |
+| transfer-service kept on Boot 2.7 / Java 11 | Deliberate legacy service for a documented two-step migration |
 
 ## Tests
 
-24 tests on four levels (test pyramid):
+**account-service:** 24 tests on four levels (test pyramid):
 
 | Level | Classes | Runs against |
 | --- | --- | --- |
@@ -104,12 +173,25 @@ All errors use [RFC 9457 Problem Details](https://www.rfc-editor.org/rfc/rfc9457
 
 Concurrency tests prove that concurrent transfers cannot overdraw an account, opposite transfers do not deadlock, and parallel account opening yields unique, Luhn-valid numbers.
 
+**transfer-service:** 42 tests:
+
+| Level | Classes | Runs against |
+| --- | --- | --- |
+| Domain unit | `TransferTest` (state machine) | Plain Java |
+| Service unit | `TransferServiceTest` | Mockito |
+| HTTP client | `AccountClientTest` (outcome mapping, timeouts, circuit breaker) | `@RestClientTest` + `MockRestServiceServer` |
+| Web slice | `TransferControllerTest` | `@WebMvcTest` |
+| Persistence | `TransferRepositoryTest` | Postgres (Testcontainers) |
+| Idempotency | `TransferIdempotencyIntegrationTest` (sequential and parallel retries → one transfer) | Postgres + Redis (Testcontainers) |
+
 ## Roadmap
 
 - [x] account-service: domain, persistence, REST API, concurrency safety
-- [ ] transfer-service (Spring Boot 2.7 / Java 11, to be migrated): idempotency with Redis
+- [x] transfer-service (Spring Boot 2.7 / Java 11, to be migrated): idempotency with Redis, circuit breaker
+- [x] Docker images, full docker-compose stack, Postman end-to-end collection
 - [ ] Kafka events with the outbox pattern, notification-service
 - [ ] Keycloak + JWT security
-- [ ] CI/CD (Jenkins), Docker images, Kubernetes manifests
+- [ ] CI/CD (Jenkins), Kubernetes manifests
 - [ ] Observability: Prometheus, Grafana, MDC correlation IDs
 - [ ] AI assistant service (Spring AI)
+- [ ] Migrate transfer-service to Boot 3.5, then 4.x

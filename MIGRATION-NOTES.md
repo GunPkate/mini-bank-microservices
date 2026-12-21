@@ -22,6 +22,7 @@ Boot 2.7 → 3.5 (Java 17), then 3.5 → 4.x (Java 21). Every legacy choice is l
 | Error status code | `HttpStatusCodeException.getRawStatusCode()` | `getStatusCode().value()` | AccountClient |
 | HTTP client tests | `@RestClientTest` + `MockRestServiceServer` on `RestTemplate` | same idea, bound to `RestClient` | AccountClientTest |
 | Resilience4j | 1.7.1 (`resilience4j-circuitbreaker`, last line for Java 8/11) | 2.x (Java 17+), optionally `resilience4j-spring-boot3` | pom.xml, ResilienceConfig |
+| Docker base image | `maven:3.9-eclipse-temurin-11`, `eclipse-temurin:11-jre` | `-21` images | Dockerfile |
 | Error responses | Hand-written `ApiError` class (Spring 5 has no ProblemDetail) | Spring 6 `ProblemDetail`, same JSON shape | GlobalExceptionHandler |
 
 ## Log
@@ -32,3 +33,4 @@ Boot 2.7 → 3.5 (Java 17), then 3.5 → 4.x (Java 21). Every legacy choice is l
 | 2026-12-20 | Step 5: AccountClient (RestTemplate) + outcome mapping | Java 11 has no switch expressions or records | Classic `switch` with `break`; result as a final class |
 | 2026-12-20 | Step 6: circuit breaker around AccountClient | `@CircuitBreaker` only counts exceptions, but 4xx business refusals must not count | Used the CircuitBreaker API directly: `tryAcquirePermission` + `onSuccess`/`onError` by outcome |
 | 2026-12-20 | Step 7: REST API (POST/GET /v1/transfers) | No `ProblemDetail` in Spring 5; no text blocks for JSON in tests | `ApiError` class with the same fields; escaped JSON strings |
+| 2026-12-21 | Step 8: Dockerfile + docker-compose | Boot 2.7 reads `spring.redis.host`, Boot 3+ reads `spring.data.redis.host` | Compose sets `SPRING_REDIS_HOST`; rename to `SPRING_DATA_REDIS_HOST` during the migration |
