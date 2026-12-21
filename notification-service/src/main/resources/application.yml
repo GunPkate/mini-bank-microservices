@@ -1,0 +1,22 @@
+server:
+  port: 8083
+
+spring:
+  application:
+    name: notification-service
+  datasource:
+    url: jdbc:postgresql://localhost:5432/notification_db
+    username: minibank
+    password: minibank
+  kafka:
+    bootstrap-servers: localhost:9094
+    consumer:
+      group-id: notification-service
+      auto-offset-reset: earliest     # a new consumer group starts from the oldest event, nothing is skipped
+    listener:
+      ack-mode: record                # commit the offset after each successfully handled record
+
+minibank:
+  kafka:
+    topics:
+      transfer-events: transfer-events

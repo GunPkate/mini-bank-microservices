@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "mini-bank end-to-end",
-    "description": "Run in order (Runner). Needs account-service on 8080 and transfer-service on 8082.",
+    "description": "Run in order (Runner). Needs account-service :8080, transfer-service :8082, notification-service :8083.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
@@ -419,6 +419,95 @@
           }
         }
       ]
+    },
+    {
+      "name": "11. Sender notifications (async, via Kafka)",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "setTimeout(() => {}, 3000); // events are asynchronous: give the outbox relay + consumer a moment"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"200\", () => pm.response.to.have.status(200));",
+              "const types = pm.response.json().map(n => n.type);",
+              "pm.test(\"DEBIT for the 300.00 transfer, once (retry did not duplicate it)\", () => pm.expect(types.filter(t => t === \"DEBIT\").length).to.eql(1));",
+              "pm.test(\"TRANSFER_FAILED for the 5000.00 attempt\", () => pm.expect(types).to.include(\"TRANSFER_FAILED\"));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{notificationBase}}/v1/notifications?accountNo={{accA}}",
+          "host": [
+            "{{notificationBase}}"
+          ],
+          "path": [
+            "v1",
+            "notifications"
+          ],
+          "query": [
+            {
+              "key": "accountNo",
+              "value": "{{accA}}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "12. Receiver notification",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "setTimeout(() => {}, 3000); // events are asynchronous: give the outbox relay + consumer a moment"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"CREDIT received\", () => pm.expect(pm.response.json().map(n => n.type)).to.include(\"CREDIT\"));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{notificationBase}}/v1/notifications?accountNo={{accB}}",
+          "host": [
+            "{{notificationBase}}"
+          ],
+          "path": [
+            "v1",
+            "notifications"
+          ],
+          "query": [
+            {
+              "key": "accountNo",
+              "value": "{{accB}}"
+            }
+          ]
+        }
+      }
     }
   ],
   "variable": [
@@ -429,6 +518,10 @@
     {
       "key": "transferBase",
       "value": "http://localhost:8082"
+    },
+    {
+      "key": "notificationBase",
+      "value": "http://localhost:8083"
     },
     {
       "key": "accA",

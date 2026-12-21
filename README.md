@@ -1,8 +1,8 @@
 # Mini Bank Microservices
 
-A test-driven banking backend built as microservices. **account-service** opens accounts and moves money between them safely under concurrency. **transfer-service** is the public entry point for transfers: it makes them idempotent, records every outcome and protects itself when account-service is slow or down.
+A test-driven banking backend built as microservices. **account-service** opens accounts and moves money between them safely under concurrency. **transfer-service** is the public entry point for transfers: it makes them idempotent, records every outcome, protects itself when account-service is slow or down, and publishes every outcome as an event (transactional outbox → Kafka). **notification-service** turns those events into customer notifications, exactly once per event.
 
-**Stack:** Java 21 / 11 · Spring Boot 4.1.3 / 2.7.18 · Spring Data JPA · PostgreSQL 16 · Redis 7 · Flyway · Resilience4j · Testcontainers · JUnit 5 · Mockito · Docker Compose
+**Stack:** Java 21 / 11 · Spring Boot 4.1.3 / 2.7.18 · Spring Data JPA · PostgreSQL 16 · Redis 7 · Kafka 3.8 (KRaft) · Flyway · Resilience4j · Testcontainers · JUnit 5 · Mockito · Docker Compose
 
 ```mermaid
 flowchart LR
@@ -11,6 +11,9 @@ flowchart LR
     T -- "transfer record" --> TDB[(transfer_db)]
     T -- "POST /v1/transfers<br/>circuit breaker, timeouts" --> A[account-service :8080<br/>Boot 4 / Java 21]
     A -- "SELECT ... FOR UPDATE" --> ADB[(account_db)]
+    T -- "outbox relay" --> K{{Kafka<br/>transfer-events}}
+    K --> N[notification-service :8083<br/>Boot 4, hexagonal, JdbcTemplate]
+    N --> NDB[(notification_db)]
 ```
 
 ## Services
@@ -18,7 +21,8 @@ flowchart LR
 | Service | Status | Port | Description |
 | --- | --- | --- | --- |
 | account-service | v0.1.0 | 8080 | Accounts, balances, the actual money movement (Boot 4.1.3, Java 21) |
-| transfer-service | v0.2.0 | 8082 | Public transfer API: idempotency, transfer records, circuit breaker (Boot 2.7.18, Java 11, migrated later on purpose: see [MIGRATION-NOTES.md](MIGRATION-NOTES.md)) |
+| notification-service | v0.3.0 | 8083 | Kafka consumer, idempotent; hexagonal (ports and adapters), `JdbcTemplate` + `RowMapper` (Boot 4.1.3, Java 21) |
+| transfer-service | v0.3.0 | 8082 | Public transfer API: idempotency, transfer records, circuit breaker (Boot 2.7.18, Java 11, migrated later on purpose: see [MIGRATION-NOTES.md](MIGRATION-NOTES.md)) |
 
 ## How to run
 
@@ -27,7 +31,7 @@ flowchart LR
 **Everything in Docker** (from the repository root):
 
 ```bash
-docker compose up -d --build     # postgres, redis, account-service :8080, transfer-service :8082
+docker compose up -d --build     # postgres, redis, kafka, account-service :8080, transfer-service :8082, notification-service :8083
 docker compose ps                # all containers running
 docker compose logs -f transfer-service
 ```
@@ -37,7 +41,7 @@ Then import [`docs/mini-bank.postman_collection.json`](docs/mini-bank.postman_co
 **Infrastructure in Docker, services from IntelliJ:**
 
 ```bash
-docker compose up -d postgres redis
+docker compose up -d postgres redis kafka
 cd account-service  && ./mvnw spring-boot:run      # Windows: mvnw.cmd spring-boot:run
 cd transfer-service && ./mvnw spring-boot:run      # JAVA_HOME must point to JDK 11
 ```
@@ -140,6 +144,49 @@ Content-Type: application/json
 | 422 | `IDEMPOTENCY_KEY_REUSED` | Same key, different request |
 | 503 | `SERVICE_UNAVAILABLE` | Redis is down (fail closed: no key claim, no transfer) |
 
+## Events (Stage 5)
+
+Contract: [docs/events/transfer-events.md](docs/events/transfer-events.md). Topic `transfer-events`, key = transfer id, at-least-once delivery.
+
+```mermaid
+sequenceDiagram
+    participant TS as TransferService
+    participant DB as transfer_db
+    participant R as OutboxRelay (every 1 s)
+    participant K as Kafka
+    participant NS as notification-service
+    TS->>DB: BEGIN; UPDATE transfer SET status; INSERT outbox_event; COMMIT
+    R->>DB: SELECT ... WHERE published_at IS NULL FOR UPDATE SKIP LOCKED
+    R->>K: send(key = transferId), wait for ack (acks=all)
+    R->>DB: SET published_at = now(); COMMIT
+    K->>NS: TransferCompleted
+    NS->>NS: INSERT processed_event ON CONFLICT DO NOTHING<br/>(0 rows = duplicate, skip) + INSERT notifications, one transaction
+```
+
+| Problem | Solution |
+| --- | --- |
+| Dual write: DB commit succeeds, Kafka send fails (or the reverse) | **Transactional outbox**: the event row is committed with the status change; a relay publishes it later |
+| Several transfer-service instances run the relay | `FOR UPDATE SKIP LOCKED`: each instance takes different rows, no double publishing in normal operation |
+| Relay crashes after Kafka ack, before marking the row | Event is sent again (at-least-once) → consumer deduplicates by `eventId` |
+| Order of events of one transfer (`TransferUnknown` → `TransferCompleted`) | Key = transfer id (one partition); relay sends oldest first and stops at the first failure |
+| Same event delivered twice to notification-service | **Idempotent consumer**: `processed_event` primary key + `ON CONFLICT DO NOTHING`, same transaction as the notifications |
+| Malformed message (poison pill) | Not retried; parked on `transfer-events.DLT`, the partition keeps flowing |
+| Database blip in the consumer | Retried 3× (2 s apart), then DLT |
+
+**notification-service layout (hexagonal):**
+
+```text
+domain/          TransferEvent, Notification, NotificationPolicy   (pure Java, business rules)
+application/     NotificationService + ports
+  port/in/       HandleTransferEventUseCase, FindNotificationsQuery
+  port/out/      ProcessedEventStore, NotificationRepository, NotificationSender
+adapter/in/      kafka/ (listener, wire format, DLT config), web/ (GET /v1/notifications)
+adapter/out/     jdbc/ (NamedParameterJdbcTemplate, NotificationRowMapper), sender/ (logging)
+config/          wiring + transaction boundary (the core has no Spring annotations)
+```
+
+`GET /v1/notifications?accountNo=1000000008&limit=20` returns the latest notifications, newest first.
+
 ## Design decisions
 
 | Decision | Why |
@@ -158,6 +205,9 @@ Content-Type: application/json
 | Resilience4j circuit breaker, API used directly | Only dependency failures open it; 4xx business refusals (insufficient funds) count as success |
 | Transfer state machine in the entity (`markCompleted`, `markFailed`, `markUnknown`) | Illegal transitions (e.g. `FAILED` → `COMPLETED`) are impossible |
 | transfer-service kept on Boot 2.7 / Java 11 | Deliberate legacy service for a documented two-step migration |
+| `TransactionOperations` around only "save status + outbox row" | No transaction (and no DB connection) is held while waiting for account-service over HTTP |
+| Event `amount` as a string | No floating-point rounding in any consumer |
+| notification-service: plain JDBC, hexagonal | SQL is explicit; the core is tested with in-memory adapters in milliseconds |
 
 ## Tests
 
@@ -173,7 +223,7 @@ Content-Type: application/json
 
 Concurrency tests prove that concurrent transfers cannot overdraw an account, opposite transfers do not deadlock, and parallel account opening yields unique, Luhn-valid numbers.
 
-**transfer-service:** 42 tests:
+**transfer-service:** 51 tests:
 
 | Level | Classes | Runs against |
 | --- | --- | --- |
@@ -183,13 +233,26 @@ Concurrency tests prove that concurrent transfers cannot overdraw an account, op
 | Web slice | `TransferControllerTest` | `@WebMvcTest` |
 | Persistence | `TransferRepositoryTest` | Postgres (Testcontainers) |
 | Idempotency | `TransferIdempotencyIntegrationTest` (sequential and parallel retries → one transfer) | Postgres + Redis (Testcontainers) |
+| Outbox | `OutboxRelayTest`, `OutboxWriterTest` (order, retry, payload contract) | Plain Java |
+| Events | `TransferEventsKafkaIntegrationTest` (transfer → outbox → Kafka) | Postgres + Redis + Kafka |
+
+**notification-service:**
+
+| Level | Classes | Runs against |
+| --- | --- | --- |
+| Domain | `NotificationPolicyTest` | Plain Java |
+| Application | `NotificationServiceTest` (duplicates ignored) | In-memory adapters |
+| Kafka adapter | `TransferEventListenerTest` (contract JSON, poison pills) | Plain Java |
+| Web slice | `NotificationControllerTest` | `@WebMvcTest` |
+| JDBC slice | `JdbcAdaptersTest` (`ON CONFLICT`, RowMapper, ordering) | `@JdbcTest` + Postgres |
+| End-to-end | `NotificationFlowIntegrationTest` (duplicate delivery, DLT) | Postgres + Kafka |
 
 ## Roadmap
 
 - [x] account-service: domain, persistence, REST API, concurrency safety
 - [x] transfer-service (Spring Boot 2.7 / Java 11, to be migrated): idempotency with Redis, circuit breaker
 - [x] Docker images, full docker-compose stack, Postman end-to-end collection
-- [ ] Kafka events with the outbox pattern, notification-service
+- [x] Kafka events with the outbox pattern, notification-service
 - [ ] Keycloak + JWT security
 - [ ] CI/CD (Jenkins), Kubernetes manifests
 - [ ] Observability: Prometheus, Grafana, MDC correlation IDs

@@ -11,7 +11,7 @@ services:
       - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
-      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql   # creates transfer_db
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql   # creates transfer_db, notification_db
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U minibank -d account_db"]
       interval: 5s
@@ -79,6 +79,19 @@ services:
         condition: service_healthy
       account-service:
         condition: service_started
+
+  notification-service:
+    build: ./notification-service
+    ports:
+      - "8083:8083"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/notification_db
+      SPRING_KAFKA_BOOTSTRAPSERVERS: kafka:9092
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
 
 volumes:
   pgdata:
