@@ -1,3 +1,5 @@
+# Infrastructure only:  docker compose up -d postgres redis   (then run the services from IntelliJ)
+# Everything:           docker compose up -d --build
 services:
   postgres:
     image: postgres:16
@@ -10,12 +12,47 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql   # creates transfer_db
-
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U minibank -d account_db"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
   redis:
     image: redis:7
     ports:
       - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  account-service:
+    build: ./account-service
+    ports:
+      - "8080:8080"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/account_db
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  transfer-service:
+    build: ./transfer-service
+    ports:
+      - "8082:8082"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/transfer_db
+      SPRING_REDIS_HOST: redis                       # Boot 2.x property name (spring.redis.host)
+      ACCOUNTSERVICE_BASEURL: http://account-service:8080   # relaxed binding for account-service.base-url
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      account-service:
+        condition: service_started
 
 volumes:
   pgdata:

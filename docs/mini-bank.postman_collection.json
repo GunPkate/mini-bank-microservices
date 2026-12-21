@@ -1,0 +1,450 @@
+{
+  "info": {
+    "name": "mini-bank end-to-end",
+    "description": "Run in order (Runner). Needs account-service on 8080 and transfer-service on 8082.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "1. Open account A (1000.00)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{accountBase}}/v1/accounts",
+          "host": [
+            "{{accountBase}}"
+          ],
+          "path": [
+            "v1",
+            "accounts"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"customerId\": \"cust-001\",\n  \"accountType\": \"SAVINGS\",\n  \"initialDeposit\": 1000.0\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"201 Created\", () => pm.response.to.have.status(201));",
+              "pm.collectionVariables.set(\"accA\", pm.response.json().accountNumber);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Open account B (500.00)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{accountBase}}/v1/accounts",
+          "host": [
+            "{{accountBase}}"
+          ],
+          "path": [
+            "v1",
+            "accounts"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"customerId\": \"cust-002\",\n  \"accountType\": \"SAVINGS\",\n  \"initialDeposit\": 500.0\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"201 Created\", () => pm.response.to.have.status(201));",
+              "pm.collectionVariables.set(\"accB\", pm.response.json().accountNumber);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Transfer A -> B 300.00 (new Idempotency-Key)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{idemKey}}"
+          }
+        ],
+        "url": {
+          "raw": "{{transferBase}}/v1/transfers",
+          "host": [
+            "{{transferBase}}"
+          ],
+          "path": [
+            "v1",
+            "transfers"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"fromAccountNo\": \"{{accA}}\",\n  \"toAccountNo\": \"{{accB}}\",\n  \"amount\": 300.0\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.collectionVariables.set(\"idemKey\", pm.variables.replaceIn(\"{{$guid}}\"));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"201 Created\", () => pm.response.to.have.status(201));",
+              "pm.test(\"COMPLETED\", () => pm.expect(pm.response.json().status).to.eql(\"COMPLETED\"));",
+              "pm.collectionVariables.set(\"transferId\", pm.response.json().id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Same request, same key (retry)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{idemKey}}"
+          }
+        ],
+        "url": {
+          "raw": "{{transferBase}}/v1/transfers",
+          "host": [
+            "{{transferBase}}"
+          ],
+          "path": [
+            "v1",
+            "transfers"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"fromAccountNo\": \"{{accA}}\",\n  \"toAccountNo\": \"{{accB}}\",\n  \"amount\": 300.0\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Same answer: 201\", () => pm.response.to.have.status(201));",
+              "pm.test(\"Same transfer id, no new transfer\", () => pm.expect(pm.response.json().id).to.eql(pm.collectionVariables.get(\"transferId\")));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Balance A is 700.00 (moved once)",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{accountBase}}/v1/accounts/{{accA}}",
+          "host": [
+            "{{accountBase}}"
+          ],
+          "path": [
+            "v1",
+            "accounts",
+            "{{accA}}"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"700.00\", () => pm.expect(pm.response.json().balance).to.eql(700));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. Balance B is 800.00",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{accountBase}}/v1/accounts/{{accB}}",
+          "host": [
+            "{{accountBase}}"
+          ],
+          "path": [
+            "v1",
+            "accounts",
+            "{{accB}}"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"800.00\", () => pm.expect(pm.response.json().balance).to.eql(800));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "7. Same key, different amount -> 422",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{idemKey}}"
+          }
+        ],
+        "url": {
+          "raw": "{{transferBase}}/v1/transfers",
+          "host": [
+            "{{transferBase}}"
+          ],
+          "path": [
+            "v1",
+            "transfers"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"fromAccountNo\": \"{{accA}}\",\n  \"toAccountNo\": \"{{accB}}\",\n  \"amount\": 999.0\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"422\", () => pm.response.to.have.status(422));",
+              "pm.test(\"IDEMPOTENCY_KEY_REUSED\", () => pm.expect(pm.response.json().code).to.eql(\"IDEMPOTENCY_KEY_REUSED\"));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "8. Too large amount -> FAILED / INSUFFICIENT_FUNDS",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{$guid}}"
+          }
+        ],
+        "url": {
+          "raw": "{{transferBase}}/v1/transfers",
+          "host": [
+            "{{transferBase}}"
+          ],
+          "path": [
+            "v1",
+            "transfers"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"fromAccountNo\": \"{{accA}}\",\n  \"toAccountNo\": \"{{accB}}\",\n  \"amount\": 5000.0\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"201 (transfer recorded)\", () => pm.response.to.have.status(201));",
+              "pm.test(\"FAILED with INSUFFICIENT_FUNDS\", () => { const b = pm.response.json(); pm.expect(b.status).to.eql(\"FAILED\"); pm.expect(b.failureCode).to.eql(\"INSUFFICIENT_FUNDS\"); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "9. Get transfer by id",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{transferBase}}/v1/transfers/{{transferId}}",
+          "host": [
+            "{{transferBase}}"
+          ],
+          "path": [
+            "v1",
+            "transfers",
+            "{{transferId}}"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"COMPLETED\", () => pm.expect(pm.response.json().status).to.eql(\"COMPLETED\"));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "10. Missing Idempotency-Key -> 400",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{transferBase}}/v1/transfers",
+          "host": [
+            "{{transferBase}}"
+          ],
+          "path": [
+            "v1",
+            "transfers"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"fromAccountNo\": \"{{accA}}\",\n  \"toAccountNo\": \"{{accB}}\",\n  \"amount\": 1.0\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"400\", () => pm.response.to.have.status(400));",
+              "pm.test(\"IDEMPOTENCY_KEY_REQUIRED\", () => pm.expect(pm.response.json().code).to.eql(\"IDEMPOTENCY_KEY_REQUIRED\"));"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "accountBase",
+      "value": "http://localhost:8080"
+    },
+    {
+      "key": "transferBase",
+      "value": "http://localhost:8082"
+    },
+    {
+      "key": "accA",
+      "value": ""
+    },
+    {
+      "key": "accB",
+      "value": ""
+    },
+    {
+      "key": "idemKey",
+      "value": ""
+    },
+    {
+      "key": "transferId",
+      "value": ""
+    }
+  ]
+}
