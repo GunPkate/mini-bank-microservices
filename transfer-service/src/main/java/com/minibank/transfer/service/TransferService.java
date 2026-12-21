@@ -7,8 +7,10 @@ import com.minibank.transfer.exception.IdempotencyKeyReusedException;
 import com.minibank.transfer.exception.RequestInProgressException;
 import com.minibank.transfer.exception.TransferNotFoundException;
 import com.minibank.transfer.idempotency.IdempotencyStore;
+import com.minibank.transfer.outbox.OutboxWriter;
 import com.minibank.transfer.repo.TransferRepository;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionOperations;
 
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -21,13 +23,18 @@ public class TransferService {
     private final TransferRepository repository;
     private final IdempotencyStore idempotencyStore;
     private final AccountClient accountClient;
+    private final OutboxWriter outboxWriter;
+    private final TransactionOperations tx;
     private final Clock clock;
 
     public TransferService(TransferRepository repository, IdempotencyStore idempotencyStore,
-                           AccountClient accountClient, Clock clock) {
+                           AccountClient accountClient, OutboxWriter outboxWriter,
+                           TransactionOperations tx, Clock clock) {
         this.repository = repository;
         this.idempotencyStore = idempotencyStore;
         this.accountClient = accountClient;
+        this.outboxWriter = outboxWriter;
+        this.tx = tx;
         this.clock = clock;
     }
 
@@ -53,10 +60,16 @@ public class TransferService {
         }
         // From here on the PENDING row protects against duplicates, so the key is never released
 
-        // 4. Ask account-service to move the money and record the outcome
+        // 4. Ask account-service to move the money (outside any transaction: no DB locks held during HTTP)
         AccountTransferResult result = accountClient.transfer(from, to, amount);
         applyOutcome(transfer, result);
-        return repository.save(transfer);
+
+        // 5. Status and event in ONE transaction (transactional outbox): both are saved or neither is
+        return tx.execute(status -> {
+            Transfer saved = repository.save(transfer);
+            outboxWriter.transferStatusChanged(saved);
+            return saved;
+        });
     }
 
     public Transfer getTransfer(UUID id) {

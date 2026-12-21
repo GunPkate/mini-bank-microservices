@@ -22,6 +22,8 @@ Boot 2.7 → 3.5 (Java 17), then 3.5 → 4.x (Java 21). Every legacy choice is l
 | Error status code | `HttpStatusCodeException.getRawStatusCode()` | `getStatusCode().value()` | AccountClient |
 | HTTP client tests | `@RestClientTest` + `MockRestServiceServer` on `RestTemplate` | same idea, bound to `RestClient` | AccountClientTest |
 | Resilience4j | 1.7.1 (`resilience4j-circuitbreaker`, last line for Java 8/11) | 2.x (Java 17+), optionally `resilience4j-spring-boot3` | pom.xml, ResilienceConfig |
+| Kafka client | spring-kafka 2.8 (`KafkaTemplate.send` returns `ListenableFuture`) | spring-kafka 4.x (`CompletableFuture`), `spring-boot-starter-kafka` | KafkaEventPublisher, pom.xml |
+| Testcontainers Kafka | artifact `org.testcontainers:kafka` | artifact `testcontainers-kafka` (same class `org.testcontainers.kafka.KafkaContainer`) | pom.xml |
 | Docker base image | `maven:3.9-eclipse-temurin-11`, `eclipse-temurin:11-jre` | `-21` images | Dockerfile |
 | Error responses | Hand-written `ApiError` class (Spring 5 has no ProblemDetail) | Spring 6 `ProblemDetail`, same JSON shape | GlobalExceptionHandler |
 
@@ -34,3 +36,4 @@ Boot 2.7 → 3.5 (Java 17), then 3.5 → 4.x (Java 21). Every legacy choice is l
 | 2026-12-20 | Step 6: circuit breaker around AccountClient | `@CircuitBreaker` only counts exceptions, but 4xx business refusals must not count | Used the CircuitBreaker API directly: `tryAcquirePermission` + `onSuccess`/`onError` by outcome |
 | 2026-12-20 | Step 7: REST API (POST/GET /v1/transfers) | No `ProblemDetail` in Spring 5; no text blocks for JSON in tests | `ApiError` class with the same fields; escaped JSON strings |
 | 2026-12-21 | Step 8: Dockerfile + docker-compose | Boot 2.7 reads `spring.redis.host`, Boot 3+ reads `spring.data.redis.host` | Compose sets `SPRING_REDIS_HOST`; rename to `SPRING_DATA_REDIS_HOST` during the migration |
+| 2026-12-21 | Stage 5: transactional outbox + relay to Kafka | `@Transactional` on a method that also does HTTP would hold a DB connection during the call | `TransactionOperations` around only the final save + outbox insert; `withoutTransaction()` in unit tests |

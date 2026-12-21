@@ -16,6 +16,28 @@ spring:
   redis:
     host: localhost
     port: 6379
+  kafka:
+    bootstrap-servers: localhost:9094     # docker-compose EXTERNAL listener; containers use kafka:9092
+    producer:
+      acks: all                           # leader and in-sync replicas have the event before we mark it published
+      properties:
+        enable.idempotence: true          # broker drops duplicates caused by producer retries
+        max.block.ms: 5000                # don't block 60s (default) when the broker is down
+        request.timeout.ms: 5000
+        delivery.timeout.ms: 9000         # must be <= minibank.kafka.send-timeout-ms
+
+minibank:
+  kafka:
+    topics:
+      transfer-events: transfer-events
+    partitions: 3
+    replicas: 1
+    send-timeout-ms: 10000
+
+outbox:
+  relay:
+    fixed-delay-ms: 1000      # poll the outbox every second
+    batch-size: 100
 
 # Where account-service runs (used by AccountClient in step 5)
 account-service:

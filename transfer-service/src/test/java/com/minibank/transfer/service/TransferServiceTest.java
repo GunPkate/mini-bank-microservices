@@ -8,8 +8,10 @@ import com.minibank.transfer.exception.IdempotencyKeyReusedException;
 import com.minibank.transfer.exception.RequestInProgressException;
 import com.minibank.transfer.exception.TransferNotFoundException;
 import com.minibank.transfer.idempotency.IdempotencyStore;
+import com.minibank.transfer.outbox.OutboxWriter;
 import com.minibank.transfer.repo.TransferRepository;
 import org.junit.jupiter.api.Test;
+import org.springframework.transaction.support.TransactionOperations;
 
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -39,7 +41,10 @@ class TransferServiceTest {
     private final IdempotencyStore idempotencyStore = mock(IdempotencyStore.class);
     private final AccountClient accountClient = mock(AccountClient.class);
     private final Clock clock = Clock.fixed(Instant.parse("2026-12-19T01:00:00Z"), ZoneOffset.UTC);
-    private final TransferService service = new TransferService(repository, idempotencyStore, accountClient, clock);
+    private final OutboxWriter outboxWriter = mock(OutboxWriter.class);
+    // withoutTransaction(): runs the callback directly, so the unit test needs no transaction manager
+    private final TransferService service = new TransferService(repository, idempotencyStore, accountClient,
+            outboxWriter, TransactionOperations.withoutTransaction(), clock);
 
     /** New key, key acquired, save returns what it is given, and account-service answers with the given result. */
     private void newTransferWith(AccountTransferResult accountServiceAnswer) {
@@ -129,5 +134,24 @@ class TransferServiceTest {
         given(repository.findById(id)).willReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.getTransfer(id)).isInstanceOf(TransferNotFoundException.class);
+    }
+
+    @Test
+    void outcomeIsRecordedWithExactlyOneOutboxEvent() {
+        newTransferWith(AccountTransferResult.completed());
+
+        Transfer result = service.createTransfer(KEY, FROM, TO, AMOUNT);
+
+        then(outboxWriter).should().transferStatusChanged(result);   // saved in the same transaction
+    }
+
+    @Test
+    void retryWithSameKeyPublishesNoSecondEvent() {
+        Transfer existing = Transfer.initiate(KEY, FROM, TO, AMOUNT, clock);
+        given(repository.findByIdempotencyKey(KEY)).willReturn(Optional.of(existing));
+
+        service.createTransfer(KEY, FROM, TO, AMOUNT);
+
+        then(outboxWriter).shouldHaveNoInteractions();
     }
 }
