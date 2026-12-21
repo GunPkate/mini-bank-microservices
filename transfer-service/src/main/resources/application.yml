@@ -52,6 +52,10 @@ outbox:
     batch-size: 100
 
 # Where account-service runs (used by AccountClient in step 5)
+logging:
+  pattern:
+    level: "%5p [${spring.application.name:},%X{correlationId:-}]"   # every line: service + correlation id
+
 account-service:
   base-url: http://localhost:8080
   circuit-breaker:
@@ -65,7 +69,13 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,prometheus
+  metrics:
+    tags:
+      application: ${spring.application.name}      # every metric says which service it came from
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true                 # p95/p99 in Prometheus via histogram_quantile
   endpoint:
     health:
       probes:

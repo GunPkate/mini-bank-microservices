@@ -1,7 +1,12 @@
 package com.minibank.transfer.client;
 
 import com.minibank.transfer.config.ResilienceConfig;
+import com.minibank.transfer.observability.CorrelationId;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import org.junit.jupiter.api.AfterEach;
+import org.slf4j.MDC;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -48,6 +53,14 @@ class AccountClientTest {
     @Autowired
     SwitchableToken tokens;
 
+    @Autowired
+    MeterRegistry meters;
+
+    @AfterEach
+    void clearMdc() {
+        MDC.clear();
+    }
+
     /** Stands in for Keycloak: returns a fixed token, or fails on demand. */
     static class SwitchableToken implements AccessTokenProvider {
         volatile boolean keycloakDown;
@@ -66,6 +79,11 @@ class AccountClientTest {
         @Bean
         SwitchableToken switchableToken() {
             return new SwitchableToken();
+        }
+
+        @Bean
+        MeterRegistry meterRegistry() {
+            return new SimpleMeterRegistry();
         }
     }
 
@@ -214,5 +232,18 @@ class AccountClientTest {
         assertThat(result.getCode()).isEqualTo(AccountClient.TOKEN_UNAVAILABLE);
         assertThat(circuitBreaker.getMetrics().getNumberOfBufferedCalls()).isZero();
         server.verify();   // no request was expected, none was made
+    }
+
+    @Test
+    void correlationIdIsForwardedAndLatencyIsRecorded() {
+        MDC.put(CorrelationId.MDC_KEY, "corr-123");
+        server.expect(requestTo(URL))
+              .andExpect(header(CorrelationId.HEADER, "corr-123"))     // same id in account-service's logs
+              .andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
+
+        call();
+
+        server.verify();
+        assertThat(meters.get("minibank.account.client").tag("outcome", "COMPLETED").timer().count()).isEqualTo(1);
     }
 }

@@ -1,0 +1,51 @@
+# Alert rules. Each one answers "who must act, and on what?" (runbook: docs/incidents/).
+groups:
+  - name: mini-bank
+    rules:
+      - alert: ServiceDown
+        expr: up == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.job }} is not answering /actuator/prometheus"
+
+      - alert: TransfersWithUnknownOutcome
+        # money may have moved but we do not know: always worth a look, even one
+        expr: minibank_transfers_unknown > 0
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value }} transfer(s) in UNKNOWN state"
+          runbook: docs/incidents/INC-001-account-service-latency.md
+
+      - alert: AccountServiceCircuitOpen
+        expr: minibank_circuitbreaker_state{name="accountService"} == 1
+        for: 30s
+        labels: { severity: critical }
+        annotations:
+          summary: "transfer-service stopped calling account-service (circuit open): transfers are failing fast"
+          runbook: docs/incidents/INC-001-account-service-latency.md
+
+      - alert: AccountServiceSlow
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(minibank_account_client_seconds_bucket[1m]))) > 2
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "p95 latency of account-service calls is {{ $value | humanizeDuration }} (timeout is 5s)"
+
+      - alert: OutboxBacklog
+        expr: minibank_outbox_pending > 100
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value }} events not published to Kafka (is Kafka down?)"
+
+      - alert: High5xxRate
+        expr: |
+          sum by (application) (rate(http_server_requests_seconds_count{status=~"5.."}[1m]))
+            / sum by (application) (rate(http_server_requests_seconds_count[1m])) > 0.05
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.application }}: more than 5% of requests fail with 5xx"

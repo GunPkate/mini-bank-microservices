@@ -7,6 +7,7 @@ import com.minibank.transfer.exception.IdempotencyKeyReusedException;
 import com.minibank.transfer.exception.RequestInProgressException;
 import com.minibank.transfer.exception.TransferNotFoundException;
 import com.minibank.transfer.idempotency.IdempotencyStore;
+import com.minibank.transfer.observability.TransferMetrics;
 import com.minibank.transfer.outbox.OutboxWriter;
 import com.minibank.transfer.repo.TransferRepository;
 import org.springframework.stereotype.Service;
@@ -25,16 +26,18 @@ public class TransferService {
     private final AccountClient accountClient;
     private final OutboxWriter outboxWriter;
     private final TransactionOperations tx;
+    private final TransferMetrics metrics;
     private final Clock clock;
 
     public TransferService(TransferRepository repository, IdempotencyStore idempotencyStore,
                            AccountClient accountClient, OutboxWriter outboxWriter,
-                           TransactionOperations tx, Clock clock) {
+                           TransactionOperations tx, TransferMetrics metrics, Clock clock) {
         this.repository = repository;
         this.idempotencyStore = idempotencyStore;
         this.accountClient = accountClient;
         this.outboxWriter = outboxWriter;
         this.tx = tx;
+        this.metrics = metrics;
         this.clock = clock;
     }
 
@@ -65,11 +68,13 @@ public class TransferService {
         applyOutcome(transfer, result);
 
         // 5. Status and event in ONE transaction (transactional outbox): both are saved or neither is
-        return tx.execute(status -> {
-            Transfer saved = repository.save(transfer);
-            outboxWriter.transferStatusChanged(saved);
-            return saved;
+        Transfer saved = tx.execute(status -> {
+            Transfer s = repository.save(transfer);
+            outboxWriter.transferStatusChanged(s);
+            return s;
         });
+        metrics.outcome(saved);
+        return saved;
     }
 
     public Transfer getTransfer(UUID id) {

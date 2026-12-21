@@ -1,6 +1,7 @@
 package com.minibank.transfer.messaging;
 
 import com.minibank.transfer.outbox.EventPublisher;
+import com.minibank.transfer.observability.CorrelationId;
 import com.minibank.transfer.outbox.OutboxEvent;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.springframework.beans.factory.annotation.Value;
@@ -34,6 +35,10 @@ public class KafkaEventPublisher implements EventPublisher {
         ProducerRecord<String, String> record = new ProducerRecord<>(topic, event.getAggregateId(), event.getPayload());
         record.headers().add(HEADER_EVENT_ID, event.getId().toString().getBytes(StandardCharsets.UTF_8));
         record.headers().add(HEADER_EVENT_TYPE, event.getEventType().getBytes(StandardCharsets.UTF_8));
+        if (event.getCorrelationId() != null) {
+            // the relay runs on a scheduler thread: the id comes from the row, not from the MDC
+            record.headers().add(CorrelationId.MDC_KEY, event.getCorrelationId().getBytes(StandardCharsets.UTF_8));
+        }
         // Wait for the broker's ack (acks=all): only then may the row be marked published
         kafkaTemplate.send(record).get(sendTimeoutMs, TimeUnit.MILLISECONDS);
     }

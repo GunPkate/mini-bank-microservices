@@ -42,18 +42,27 @@ public class OutboxEvent {
     @Column(name = "last_error")
     private String lastError;
 
+    @Column(name = "correlation_id", updatable = false)
+    private String correlationId;
+
     protected OutboxEvent() {
         // for JPA
     }
 
     public static OutboxEvent create(UUID id, String aggregateType, String aggregateId,
                                      String eventType, String payload, Clock clock) {
+        return create(id, aggregateType, aggregateId, eventType, payload, null, clock);
+    }
+
+    public static OutboxEvent create(UUID id, String aggregateType, String aggregateId,
+                                     String eventType, String payload, String correlationId, Clock clock) {
         OutboxEvent e = new OutboxEvent();
         e.id = id;
         e.aggregateType = aggregateType;
         e.aggregateId = aggregateId;
         e.eventType = eventType;
         e.payload = payload;
+        e.correlationId = correlationId;
         e.createdAt = Instant.now(clock);
         return e;
     }
@@ -81,4 +90,5 @@ public class OutboxEvent {
     public Instant getPublishedAt()    { return publishedAt; }
     public int getAttempts()           { return attempts; }
     public String getLastError()       { return lastError; }
+    public String getCorrelationId()   { return correlationId; }
 }

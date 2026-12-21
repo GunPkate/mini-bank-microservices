@@ -19,6 +19,10 @@ spec:
     metadata:
       labels:
         app: notification-service
+      annotations:                              # picked up by a Prometheus with kubernetes_sd + these annotations
+        prometheus.io/scrape: "true"
+        prometheus.io/path: /actuator/prometheus
+        prometheus.io/port: "8083"
     spec:
       terminationGracePeriodSeconds: 40
       securityContext:

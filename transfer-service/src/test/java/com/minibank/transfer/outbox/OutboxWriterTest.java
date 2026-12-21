@@ -3,7 +3,9 @@ package com.minibank.transfer.outbox;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.minibank.transfer.domain.Transfer;
+import com.minibank.transfer.observability.CorrelationId;
 import org.junit.jupiter.api.Test;
+import org.slf4j.MDC;
 
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -63,5 +65,18 @@ class OutboxWriterTest {
     void pendingTransferHasNoEvent() {
         assertThatThrownBy(() -> writer.transferStatusChanged(transfer()))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void correlationIdOfTheRequestIsStoredWithTheEvent() {
+        given(repository.save(any(OutboxEvent.class))).willAnswer(inv -> inv.getArgument(0));
+        Transfer t = transfer();
+        t.markCompleted(clock);
+        MDC.put(CorrelationId.MDC_KEY, "corr-42");
+        try {
+            assertThat(writer.transferStatusChanged(t).getCorrelationId()).isEqualTo("corr-42");
+        } finally {
+            MDC.remove(CorrelationId.MDC_KEY);
+        }
     }
 }

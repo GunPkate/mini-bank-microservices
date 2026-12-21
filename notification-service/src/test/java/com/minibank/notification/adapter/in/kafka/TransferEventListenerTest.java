@@ -3,7 +3,11 @@ package com.minibank.notification.adapter.in.kafka;
 import com.minibank.notification.application.port.in.HandleTransferEventUseCase;
 import com.minibank.notification.domain.TransferEvent;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
+import com.minibank.notification.observability.CorrelationId;
 import org.junit.jupiter.api.Test;
+import org.slf4j.MDC;
+
+import java.nio.charset.StandardCharsets;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.ArrayList;
@@ -22,7 +26,11 @@ class TransferEventListenerTest {
             """;
 
     private final List<TransferEvent> handled = new ArrayList<>();
-    private final HandleTransferEventUseCase useCase = e -> handled.add(e);
+    private final List<String> correlationIds = new ArrayList<>();
+    private final HandleTransferEventUseCase useCase = e -> {
+        correlationIds.add(MDC.get(CorrelationId.MDC_KEY));
+        return handled.add(e);
+    };
     private final TransferEventListener listener = new TransferEventListener(useCase, JsonMapper.builder().build());
 
     private static ConsumerRecord<String, String> record(String value) {
@@ -52,5 +60,16 @@ class TransferEventListenerTest {
         String noAmount = VALID.replace("\"amount\":\"300.00\",", "");
         assertThatThrownBy(() -> listener.onTransferEvent(record(noAmount)))
                 .isInstanceOf(InvalidEventException.class);
+    }
+
+    @Test
+    void correlationIdFromKafkaHeaderIsInTheMdcWhileHandling() {
+        ConsumerRecord<String, String> r = record(VALID);
+        r.headers().add(CorrelationId.MDC_KEY, "corr-from-transfer".getBytes(StandardCharsets.UTF_8));
+
+        listener.onTransferEvent(r);
+
+        assertThat(correlationIds).containsExactly("corr-from-transfer");
+        assertThat(MDC.get(CorrelationId.MDC_KEY)).isNull();     // cleared afterwards
     }
 }

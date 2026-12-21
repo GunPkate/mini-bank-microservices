@@ -3,6 +3,8 @@ package com.minibank.transfer.outbox;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.minibank.transfer.domain.Transfer;
+import com.minibank.transfer.observability.CorrelationId;
+import org.slf4j.MDC;
 import org.springframework.stereotype.Component;
 
 import java.time.Clock;
@@ -39,7 +41,7 @@ public class OutboxWriter {
                 transfer.getFailureCode(),
                 Instant.now(clock).toString());
         OutboxEvent event = OutboxEvent.create(eventId, AGGREGATE_TYPE, transfer.getId().toString(),
-                eventType, toJson(payload), clock);
+                eventType, toJson(payload), MDC.get(CorrelationId.MDC_KEY), clock);   // null outside a request
         return repository.save(event);
     }
 

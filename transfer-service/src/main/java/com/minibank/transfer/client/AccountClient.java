@@ -2,9 +2,13 @@ package com.minibank.transfer.client;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.minibank.transfer.observability.CorrelationId;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.web.client.RestTemplateBuilder;
 import org.springframework.http.HttpEntity;
@@ -46,11 +50,13 @@ public class AccountClient {
     private final ObjectMapper objectMapper;
     private final CircuitBreaker circuitBreaker;
     private final AccessTokenProvider tokens;
+    private final MeterRegistry meterRegistry;
 
     public AccountClient(RestTemplateBuilder builder,
                          ObjectMapper objectMapper,
                          CircuitBreaker accountServiceCircuitBreaker,
                          AccessTokenProvider tokens,
+                         MeterRegistry meterRegistry,
                          @Value("${account-service.base-url}") String baseUrl) {
         this.restTemplate = builder
                 .rootUri(baseUrl)
@@ -60,6 +66,7 @@ public class AccountClient {
         this.objectMapper = objectMapper;
         this.circuitBreaker = accountServiceCircuitBreaker;
         this.tokens = tokens;
+        this.meterRegistry = meterRegistry;
     }
 
     public AccountTransferResult transfer(String from, String to, BigDecimal amount) {
@@ -83,6 +90,12 @@ public class AccountClient {
         try {
             AccountTransferResult result = callAccountService(from, to, amount, token);
             long elapsed = System.nanoTime() - start;
+            // latency per outcome [minibank_account_client_seconds_bucket]: a timeout spike is visible at once
+            Timer.builder("minibank.account.client")
+                    .tag("outcome", result.getOutcome().name())
+                    .publishPercentileHistogram()
+                    .register(meterRegistry)
+                    .record(elapsed, TimeUnit.NANOSECONDS);
             if (isDependencyFailure(result)) {
                 circuitBreaker.onError(elapsed, TimeUnit.NANOSECONDS, new AccountServiceFailure(result.getCode()));
             } else {
@@ -110,6 +123,10 @@ public class AccountClient {
         HttpHeaders headers = new HttpHeaders();
         if (token != null) {
             headers.setBearerAuth(token);
+        }
+        String correlationId = MDC.get(CorrelationId.MDC_KEY);
+        if (correlationId != null) {
+            headers.set(CorrelationId.HEADER, correlationId);   // same id in account-service's logs
         }
 
         try {

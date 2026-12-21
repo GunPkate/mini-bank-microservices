@@ -23,7 +23,7 @@ public class SecurityConfig {
                 .csrf(csrf -> csrf.disable())
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
-                        .antMatchers("/actuator/health/**", "/actuator/info").permitAll()
+                        .antMatchers("/actuator/health/**", "/actuator/info", "/actuator/prometheus").permitAll()   // scraped inside the cluster only
                         .antMatchers(HttpMethod.POST, "/v1/transfers").hasRole("CUSTOMER")
                         .antMatchers(HttpMethod.GET, "/v1/transfers/**").hasAnyRole("CUSTOMER", "ADMIN")
                         .anyRequest().denyAll())

@@ -8,6 +8,10 @@ import com.minibank.transfer.exception.IdempotencyKeyReusedException;
 import com.minibank.transfer.exception.RequestInProgressException;
 import com.minibank.transfer.exception.TransferNotFoundException;
 import com.minibank.transfer.idempotency.IdempotencyStore;
+import com.minibank.transfer.observability.TransferMetrics;
+import com.minibank.transfer.outbox.OutboxRepository;
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import com.minibank.transfer.outbox.OutboxWriter;
 import com.minibank.transfer.repo.TransferRepository;
 import org.junit.jupiter.api.Test;
@@ -43,8 +47,11 @@ class TransferServiceTest {
     private final Clock clock = Clock.fixed(Instant.parse("2026-12-19T01:00:00Z"), ZoneOffset.UTC);
     private final OutboxWriter outboxWriter = mock(OutboxWriter.class);
     // withoutTransaction(): runs the callback directly, so the unit test needs no transaction manager
+    private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
+    private final TransferMetrics metrics = new TransferMetrics(meters, CircuitBreaker.ofDefaults("test"),
+            mock(OutboxRepository.class), repository);
     private final TransferService service = new TransferService(repository, idempotencyStore, accountClient,
-            outboxWriter, TransactionOperations.withoutTransaction(), clock);
+            outboxWriter, TransactionOperations.withoutTransaction(), metrics, clock);
 
     /** New key, key acquired, save returns what it is given, and account-service answers with the given result. */
     private void newTransferWith(AccountTransferResult accountServiceAnswer) {
@@ -143,6 +150,16 @@ class TransferServiceTest {
         Transfer result = service.createTransfer(KEY, FROM, TO, AMOUNT);
 
         then(outboxWriter).should().transferStatusChanged(result);   // saved in the same transaction
+    }
+
+    @Test
+    void outcomeIsCountedByStatusAndFailureCode() {
+        newTransferWith(AccountTransferResult.rejected("INSUFFICIENT_FUNDS"));
+
+        service.createTransfer(KEY, FROM, TO, AMOUNT);
+
+        assertThat(meters.get("minibank.transfers").tag("status", "FAILED")
+                .tag("failure_code", "INSUFFICIENT_FUNDS").counter().count()).isEqualTo(1.0);
     }
 
     @Test

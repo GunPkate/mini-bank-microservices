@@ -242,6 +242,25 @@ kubectl -n minibank-dev create configmap keycloak-realm --from-file=infra/keyclo
 kubectl apply -k k8s/overlays/dev
 ```
 
+## Observability (Stage 8)
+
+| Signal | What | Where |
+| --- | --- | --- |
+| **Logs** | Every line has `[service,correlationId]`. The id comes from the `X-Correlation-Id` header (or is created), is sent on to account-service, stored with the outbox row, put in a Kafka header and picked up by notification-service | `docker compose logs \| grep <id>` shows one transfer across all services |
+| **Metrics** | Micrometer → `/actuator/prometheus`: HTTP latency histograms, JVM, plus business metrics below | Prometheus http://localhost:9090 |
+| **Dashboard** | "mini-bank overview": outcomes per second, failure reasons, UNKNOWN count, circuit state, outbox backlog, latencies, 5xx, heap | Grafana http://localhost:3000 |
+| **Alerts** | ServiceDown, TransfersWithUnknownOutcome, AccountServiceCircuitOpen, AccountServiceSlow, OutboxBacklog, High5xxRate | [infra/observability/alerts.yml](infra/observability/alerts.yml), Prometheus *Alerts* tab |
+
+| Business metric (Prometheus name) | Meaning |
+| --- | --- |
+| `minibank_transfers_total{status, failure_code}` | Outcome of every new transfer |
+| `minibank_transfers_unknown` | Transfers whose outcome is not known yet (must be 0 most of the time) |
+| `minibank_account_client_seconds_bucket{outcome}` | Latency of transfer-service → account-service calls |
+| `minibank_circuitbreaker_state{name}` | 0 closed, 1 open, 2 half-open |
+| `minibank_outbox_pending` | Events waiting for Kafka |
+
+Tags only use small fixed sets (status, failure code); account numbers and ids never become tags (cardinality).
+
 ## Design decisions
 
 | Decision | Why |
@@ -289,6 +308,7 @@ Concurrency tests prove that concurrent transfers cannot overdraw an account, op
 | Persistence | `TransferRepositoryTest` | Postgres (Testcontainers) |
 | Idempotency | `TransferIdempotencyIntegrationTest` (sequential and parallel retries → one transfer) | Postgres + Redis (Testcontainers) |
 | Outbox | `OutboxRelayTest`, `OutboxWriterTest` (order, retry, payload contract) | Plain Java |
+| Observability | `CorrelationIdFilterTest` (log injection rejected), `TransferMetricsTest`, correlation id in `AccountClientTest` / `OutboxWriterTest` | Plain Java, `@RestClientTest` |
 | Security | `SecurityConfigTest` (401/403 per role), `KeycloakRealmRoleConverterTest`, `ClientCredentialsTokenProviderTest` (grant, caching, expiry) | `@WebMvcTest` + `jwt()`, `@RestClientTest` |
 | Events | `TransferEventsKafkaIntegrationTest` (transfer → outbox → Kafka) | Postgres + Redis + Kafka |
 
@@ -311,6 +331,6 @@ Concurrency tests prove that concurrent transfers cannot overdraw an account, op
 - [x] Kafka events with the outbox pattern, notification-service
 - [x] Keycloak + JWT security (resource servers, client credentials between services)
 - [x] CI/CD (Jenkins), Kubernetes manifests (kustomize, probes, HPA, PDB, NetworkPolicy)
-- [ ] Observability: Prometheus, Grafana, MDC correlation IDs
+- [x] Observability: Prometheus, Grafana, alerts, MDC correlation IDs across HTTP and Kafka
 - [ ] AI assistant service (Spring AI)
 - [ ] Migrate transfer-service to Boot 3.5, then 4.x
