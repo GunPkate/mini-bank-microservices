@@ -15,6 +15,12 @@ spring:
       auto-offset-reset: earliest     # a new consumer group starts from the oldest event, nothing is skipped
     listener:
       ack-mode: record                # commit the offset after each successfully handled record
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: http://localhost:8180/realms/minibank
+          jwk-set-uri: http://localhost:8180/realms/minibank/protocol/openid-connect/certs
 
 minibank:
   kafka:

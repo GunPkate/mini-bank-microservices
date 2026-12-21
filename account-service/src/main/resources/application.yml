@@ -9,3 +9,11 @@ spring:
     hibernate:
       ddl-auto: validate
     open-in-view: false
+  # Keycloak (docker-compose: localhost:8180). Keys are fetched from jwk-set-uri; issuer-uri is only used to
+  # validate the "iss" claim, so the service starts even when Keycloak is not up yet.
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: http://localhost:8180/realms/minibank
+          jwk-set-uri: http://localhost:8180/realms/minibank/protocol/openid-connect/certs

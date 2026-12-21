@@ -2,7 +2,7 @@
 
 A test-driven banking backend built as microservices. **account-service** opens accounts and moves money between them safely under concurrency. **transfer-service** is the public entry point for transfers: it makes them idempotent, records every outcome, protects itself when account-service is slow or down, and publishes every outcome as an event (transactional outbox → Kafka). **notification-service** turns those events into customer notifications, exactly once per event.
 
-**Stack:** Java 21 / 11 · Spring Boot 4.1.3 / 2.7.18 · Spring Data JPA · PostgreSQL 16 · Redis 7 · Kafka 3.8 (KRaft) · Flyway · Resilience4j · Testcontainers · JUnit 5 · Mockito · Docker Compose
+**Stack:** Java 21 / 11 · Spring Boot 4.1.3 / 2.7.18 · Spring Data JPA · PostgreSQL 16 · Redis 7 · Kafka 3.8 (KRaft) · Keycloak 26 (OAuth2/JWT) · Flyway · Resilience4j · Testcontainers · JUnit 5 · Mockito · Docker Compose
 
 ```mermaid
 flowchart LR
@@ -14,6 +14,8 @@ flowchart LR
     T -- "outbox relay" --> K{{Kafka<br/>transfer-events}}
     K --> N[notification-service :8083<br/>Boot 4, hexagonal, JdbcTemplate]
     N --> NDB[(notification_db)]
+    KC[Keycloak :8180] -. "JWT (customer)" .-> C
+    KC -. "client credentials (SERVICE)" .-> T
 ```
 
 ## Services
@@ -26,12 +28,12 @@ flowchart LR
 
 ## How to run
 
-**Prerequisites:** Docker Desktop. For running from IntelliJ: JDK 21 (account-service) and JDK 11 (transfer-service).
+**Prerequisites:** Docker Desktop (about 4 GB RAM for the full stack). For running from IntelliJ: JDK 21 (account-service) and JDK 11 (transfer-service).
 
 **Everything in Docker** (from the repository root):
 
 ```bash
-docker compose up -d --build     # postgres, redis, kafka, account-service :8080, transfer-service :8082, notification-service :8083
+docker compose up -d --build     # postgres, redis, kafka, keycloak :8180, account-service :8080, transfer-service :8082, notification-service :8083
 docker compose ps                # all containers running
 docker compose logs -f transfer-service
 ```
@@ -41,7 +43,7 @@ Then import [`docs/mini-bank.postman_collection.json`](docs/mini-bank.postman_co
 **Infrastructure in Docker, services from IntelliJ:**
 
 ```bash
-docker compose up -d postgres redis kafka
+docker compose up -d postgres redis kafka keycloak
 cd account-service  && ./mvnw spring-boot:run      # Windows: mvnw.cmd spring-boot:run
 cd transfer-service && ./mvnw spring-boot:run      # JAVA_HOME must point to JDK 11
 ```
@@ -187,6 +189,34 @@ config/          wiring + transaction boundary (the core has no Spring annotatio
 
 `GET /v1/notifications?accountNo=1000000008&limit=20` returns the latest notifications, newest first.
 
+## Security (Stage 6)
+
+Keycloak realm `minibank` is imported on first start from [`infra/keycloak/minibank-realm.json`](infra/keycloak/minibank-realm.json). All three services are stateless **OAuth2 resource servers**: every request needs `Authorization: Bearer <JWT>`; keys come from Keycloak's JWKS endpoint, and `iss` is validated.
+
+| User / client | Password / secret | Realm role | Can do |
+| --- | --- | --- | --- |
+| `alice`, `bob` (client `minibank-app`) | `alice`, `bob` | `CUSTOMER` | Open/read accounts, create/read transfers, read notifications |
+| `teller` | `teller` | `ADMIN` | Read accounts, transfers, notifications |
+| client `transfer-service` | `transfer-service-secret` (dev only) | `SERVICE` | `POST /v1/transfers` on account-service, nothing else |
+
+```bash
+# Get a customer token (Postman request 0 does the same)
+curl -s -d grant_type=password -d client_id=minibank-app -d username=alice -d password=alice \
+  http://localhost:8180/realms/minibank/protocol/openid-connect/token
+```
+
+| Rule | Why |
+| --- | --- |
+| account-service `POST /v1/transfers` is `SERVICE`-only | Customers cannot bypass transfer-service (idempotency, transfer record, events) |
+| transfer-service authenticates **as itself** (client credentials), not by forwarding the customer token | Least privilege: a customer token can never move money on account-service |
+| `anyRequest().denyAll()` | New endpoints are closed until someone opens them on purpose |
+| No sessions, CSRF off | Stateless bearer tokens; no cookies, so CSRF does not apply |
+| JWKS + `iss` check, no call to Keycloak per request | Services keep working if Keycloak is briefly down (keys are cached) |
+| Keycloak down while transferring | `FAILED` / `SERVICE_TOKEN_UNAVAILABLE`: account-service was not called, nothing moved |
+
+> [!NOTE]
+> Known gap (next step): ownership is not checked yet. A `CUSTOMER` can read any account number. The fix is to store the Keycloak `sub` as the account owner and compare it in account-service.
+
 ## Design decisions
 
 | Decision | Why |
@@ -218,7 +248,7 @@ config/          wiring + transaction boundary (the core has no Spring annotatio
 | Domain unit | `AccountTest` | Plain Java |
 | Service + database | `AccountServiceTest`, `AccountRepoTest` | Postgres (Testcontainers) |
 | Concurrency | `AccountConcurrencyTest` | Postgres, parallel threads |
-| Web slice | `AccountControllerTest`, `TransferControllerTest` | `@WebMvcTest` + Mockito |
+| Web slice | `AccountControllerTest`, `TransferControllerTest`, `SecurityConfigTest` (roles) | `@WebMvcTest` + Mockito (+ `jwt()`) |
 | End-to-end | `AccountApiEndToEndTest` | Full stack + Postgres |
 
 Concurrency tests prove that concurrent transfers cannot overdraw an account, opposite transfers do not deadlock, and parallel account opening yields unique, Luhn-valid numbers.
@@ -234,6 +264,7 @@ Concurrency tests prove that concurrent transfers cannot overdraw an account, op
 | Persistence | `TransferRepositoryTest` | Postgres (Testcontainers) |
 | Idempotency | `TransferIdempotencyIntegrationTest` (sequential and parallel retries → one transfer) | Postgres + Redis (Testcontainers) |
 | Outbox | `OutboxRelayTest`, `OutboxWriterTest` (order, retry, payload contract) | Plain Java |
+| Security | `SecurityConfigTest` (401/403 per role), `KeycloakRealmRoleConverterTest`, `ClientCredentialsTokenProviderTest` (grant, caching, expiry) | `@WebMvcTest` + `jwt()`, `@RestClientTest` |
 | Events | `TransferEventsKafkaIntegrationTest` (transfer → outbox → Kafka) | Postgres + Redis + Kafka |
 
 **notification-service:**
@@ -243,7 +274,7 @@ Concurrency tests prove that concurrent transfers cannot overdraw an account, op
 | Domain | `NotificationPolicyTest` | Plain Java |
 | Application | `NotificationServiceTest` (duplicates ignored) | In-memory adapters |
 | Kafka adapter | `TransferEventListenerTest` (contract JSON, poison pills) | Plain Java |
-| Web slice | `NotificationControllerTest` | `@WebMvcTest` |
+| Web slice | `NotificationControllerTest`, `SecurityConfigTest` | `@WebMvcTest` (+ `jwt()`) |
 | JDBC slice | `JdbcAdaptersTest` (`ON CONFLICT`, RowMapper, ordering) | `@JdbcTest` + Postgres |
 | End-to-end | `NotificationFlowIntegrationTest` (duplicate delivery, DLT) | Postgres + Kafka |
 
@@ -253,7 +284,7 @@ Concurrency tests prove that concurrent transfers cannot overdraw an account, op
 - [x] transfer-service (Spring Boot 2.7 / Java 11, to be migrated): idempotency with Redis, circuit breaker
 - [x] Docker images, full docker-compose stack, Postman end-to-end collection
 - [x] Kafka events with the outbox pattern, notification-service
-- [ ] Keycloak + JWT security
+- [x] Keycloak + JWT security (resource servers, client credentials between services)
 - [ ] CI/CD (Jenkins), Kubernetes manifests
 - [ ] Observability: Prometheus, Grafana, MDC correlation IDs
 - [ ] AI assistant service (Spring AI)

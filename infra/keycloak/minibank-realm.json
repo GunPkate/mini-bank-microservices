@@ -1,0 +1,60 @@
+{
+  "realm": "minibank",
+  "enabled": true,
+  "sslRequired": "none",
+  "accessTokenLifespan": 300,
+  "roles": {
+    "realm": [
+      { "name": "CUSTOMER", "description": "Bank customer: own accounts and transfers" },
+      { "name": "ADMIN", "description": "Bank staff: read any account or transfer" },
+      { "name": "SERVICE", "description": "Internal service-to-service calls only" }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "minibank-app",
+      "name": "mini-bank web app and Postman (public client)",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": true,
+      "redirectUris": ["http://localhost:5173/*"],
+      "webOrigins": ["http://localhost:5173"],
+      "attributes": { "pkce.code.challenge.method": "S256" }
+    },
+    {
+      "clientId": "transfer-service",
+      "name": "transfer-service calling account-service (client credentials)",
+      "publicClient": false,
+      "secret": "transfer-service-secret",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false
+    }
+  ],
+  "users": [
+    {
+      "username": "alice", "enabled": true, "emailVerified": true,
+      "firstName": "Alice", "lastName": "Customer", "email": "alice@minibank.local",
+      "credentials": [{ "type": "password", "value": "alice", "temporary": false }],
+      "realmRoles": ["CUSTOMER"]
+    },
+    {
+      "username": "bob", "enabled": true, "emailVerified": true,
+      "firstName": "Bob", "lastName": "Customer", "email": "bob@minibank.local",
+      "credentials": [{ "type": "password", "value": "bob", "temporary": false }],
+      "realmRoles": ["CUSTOMER"]
+    },
+    {
+      "username": "teller", "enabled": true, "emailVerified": true,
+      "firstName": "Tina", "lastName": "Teller", "email": "teller@minibank.local",
+      "credentials": [{ "type": "password", "value": "teller", "temporary": false }],
+      "realmRoles": ["ADMIN"]
+    },
+    {
+      "username": "service-account-transfer-service",
+      "enabled": true,
+      "serviceAccountClientId": "transfer-service",
+      "realmRoles": ["SERVICE"]
+    }
+  ]
+}

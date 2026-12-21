@@ -51,14 +51,37 @@ services:
       timeout: 10s
       retries: 10
 
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0
+    command: start-dev --import-realm         # dev mode + import infra/keycloak/minibank-realm.json on first start
+    ports:
+      - "8180:8080"
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin      # admin console: http://localhost:8180 (admin / admin)
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      KC_HOSTNAME: http://localhost:8180      # tokens always carry iss=http://localhost:8180/realms/minibank
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true" # ...even when services call it as http://keycloak:8080
+      KC_HEALTH_ENABLED: "true"
+    volumes:
+      - ./infra/keycloak:/opt/keycloak/data/import:ro
+    healthcheck:
+      # the image has no curl: plain bash TCP to the management port
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/localhost/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q '200 OK' <&3"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
   account-service:
     build: ./account-service
     ports:
       - "8080:8080"
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/account_db
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWKSETURI: http://keycloak:8080/realms/minibank/protocol/openid-connect/certs
     depends_on:
       postgres:
+        condition: service_healthy
+      keycloak:
         condition: service_healthy
 
   transfer-service:
@@ -70,8 +93,12 @@ services:
       SPRING_REDIS_HOST: redis                       # Boot 2.x property name (spring.redis.host)
       ACCOUNTSERVICE_BASEURL: http://account-service:8080   # relaxed binding for account-service.base-url
       SPRING_KAFKA_BOOTSTRAPSERVERS: kafka:9092
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWKSETURI: http://keycloak:8080/realms/minibank/protocol/openid-connect/certs
+      MINIBANK_SECURITY_SERVICETOKEN_TOKENURI: http://keycloak:8080/realms/minibank/protocol/openid-connect/token
     depends_on:
       kafka:
+        condition: service_healthy
+      keycloak:
         condition: service_healthy
       postgres:
         condition: service_healthy
@@ -87,6 +114,7 @@ services:
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/notification_db
       SPRING_KAFKA_BOOTSTRAPSERVERS: kafka:9092
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWKSETURI: http://keycloak:8080/realms/minibank/protocol/openid-connect/certs
     depends_on:
       postgres:
         condition: service_healthy

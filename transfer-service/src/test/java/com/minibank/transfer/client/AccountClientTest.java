@@ -6,6 +6,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.client.RestClientTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
@@ -19,6 +21,7 @@ import java.net.ConnectException;
 import java.net.SocketTimeoutException;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
@@ -42,9 +45,34 @@ class AccountClientTest {
     @Autowired
     CircuitBreaker circuitBreaker;
 
+    @Autowired
+    SwitchableToken tokens;
+
+    /** Stands in for Keycloak: returns a fixed token, or fails on demand. */
+    static class SwitchableToken implements AccessTokenProvider {
+        volatile boolean keycloakDown;
+
+        @Override
+        public String token() {
+            if (keycloakDown) {
+                throw new IllegalStateException("Keycloak unreachable");
+            }
+            return "test-token";
+        }
+    }
+
+    @TestConfiguration
+    static class TokenConfig {
+        @Bean
+        SwitchableToken switchableToken() {
+            return new SwitchableToken();
+        }
+    }
+
     @BeforeEach
     void closeCircuit() {
         circuitBreaker.reset();   // the Spring context (and the breaker) is shared between tests
+        tokens.keycloakDown = false;
     }
 
     private AccountTransferResult call() {
@@ -55,6 +83,7 @@ class AccountClientTest {
     void successIsCompletedAndSendsTheRightBody() {
         server.expect(requestTo(URL))
               .andExpect(method(HttpMethod.POST))
+              .andExpect(header("Authorization", "Bearer test-token"))      // service token from Keycloak
               .andExpect(jsonPath("$.fromAccountNo").value("1000000008"))
               .andExpect(jsonPath("$.toAccountNo").value("1000000016"))
               .andExpect(jsonPath("$.amount").value(300.00))
@@ -173,5 +202,17 @@ class AccountClientTest {
         call();
 
         assertThat(circuitBreaker.getState()).isEqualTo(CircuitBreaker.State.CLOSED);
+    }
+
+    @Test
+    void noServiceTokenMeansAccountServiceIsNotCalledAndCircuitIsNotBlamed() {
+        tokens.keycloakDown = true;
+
+        AccountTransferResult result = call();
+
+        assertThat(result.getOutcome()).isEqualTo(AccountTransferResult.Outcome.REJECTED);   // nothing moved
+        assertThat(result.getCode()).isEqualTo(AccountClient.TOKEN_UNAVAILABLE);
+        assertThat(circuitBreaker.getMetrics().getNumberOfBufferedCalls()).isZero();
+        server.verify();   // no request was expected, none was made
     }
 }

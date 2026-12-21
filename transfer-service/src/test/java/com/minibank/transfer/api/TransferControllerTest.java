@@ -7,6 +7,7 @@ import com.minibank.transfer.exception.TransferNotFoundException;
 import com.minibank.transfer.service.TransferService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.data.redis.RedisConnectionFailureException;
@@ -32,6 +33,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /** Web layer only; TransferService is a mock (Boot 2.7: @MockBean). */
 @WebMvcTest(TransferController.class)
+@AutoConfigureMockMvc(addFilters = false)   // web slice only; security rules are tested in SecurityConfigTest
 class TransferControllerTest {
 
     private static final String KEY = "key-001";

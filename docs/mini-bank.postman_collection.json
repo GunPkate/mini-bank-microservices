@@ -1,10 +1,66 @@
 {
   "info": {
     "name": "mini-bank end-to-end",
-    "description": "Run in order (Runner). Needs account-service :8080, transfer-service :8082, notification-service :8083.",
+    "description": "Run in order (Runner). Needs docker compose up (Keycloak :8180, account :8080, transfer :8082, notification :8083).",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
+    {
+      "name": "0. Log in as alice (CUSTOMER) via Keycloak",
+      "auth": {
+        "type": "noauth"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"200 token\", () => pm.response.to.have.status(200));",
+              "pm.collectionVariables.set(\"token\", pm.response.json().access_token);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "grant_type",
+              "value": "password"
+            },
+            {
+              "key": "client_id",
+              "value": "minibank-app"
+            },
+            {
+              "key": "username",
+              "value": "alice"
+            },
+            {
+              "key": "password",
+              "value": "alice"
+            }
+          ]
+        },
+        "url": {
+          "raw": "{{keycloakBase}}/realms/minibank/protocol/openid-connect/token",
+          "host": [
+            "{{keycloakBase}}"
+          ],
+          "path": [
+            "realms",
+            "minibank",
+            "protocol",
+            "openid-connect",
+            "token"
+          ]
+        }
+      }
+    },
     {
       "name": "1. Open account A (1000.00)",
       "request": {
@@ -508,9 +564,87 @@
           ]
         }
       }
+    },
+    {
+      "name": "13. No token -> 401",
+      "auth": {
+        "type": "noauth"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"401\", () => pm.response.to.have.status(401));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{transferBase}}/v1/transfers/{{transferId}}",
+          "host": [
+            "{{transferBase}}"
+          ],
+          "path": [
+            "v1",
+            "transfers",
+            "{{transferId}}"
+          ]
+        }
+      }
+    },
+    {
+      "name": "14. Customer calling account-service transfer directly -> 403",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"403: only transfer-service (SERVICE role) may move money\", () => pm.response.to.have.status(403));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"fromAccountNo\":\"{{accA}}\",\"toAccountNo\":\"{{accB}}\",\"amount\":1.00}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{accountBase}}/v1/transfers",
+          "host": [
+            "{{accountBase}}"
+          ],
+          "path": [
+            "v1",
+            "transfers"
+          ]
+        }
+      }
     }
   ],
   "variable": [
+    {
+      "key": "keycloakBase",
+      "value": "http://localhost:8180"
+    },
     {
       "key": "accountBase",
       "value": "http://localhost:8080"
@@ -538,6 +672,20 @@
     {
       "key": "transferId",
       "value": ""
+    },
+    {
+      "key": "token",
+      "value": ""
     }
-  ]
+  ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{token}}",
+        "type": "string"
+      }
+    ]
+  }
 }

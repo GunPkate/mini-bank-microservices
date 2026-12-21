@@ -7,6 +7,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.web.client.RestTemplateBuilder;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.HttpServerErrorException;
@@ -37,14 +39,18 @@ public class AccountClient {
     /** Code returned when the circuit is open and account-service was not called at all. */
     public static final String CIRCUIT_OPEN = "ACCOUNT_SERVICE_CIRCUIT_OPEN";
     static final String UNAVAILABLE = "ACCOUNT_SERVICE_UNAVAILABLE";
+    /** Keycloak did not give us a token, so account-service was not called. */
+    static final String TOKEN_UNAVAILABLE = "SERVICE_TOKEN_UNAVAILABLE";
 
     private final RestTemplate restTemplate;
     private final ObjectMapper objectMapper;
     private final CircuitBreaker circuitBreaker;
+    private final AccessTokenProvider tokens;
 
     public AccountClient(RestTemplateBuilder builder,
                          ObjectMapper objectMapper,
                          CircuitBreaker accountServiceCircuitBreaker,
+                         AccessTokenProvider tokens,
                          @Value("${account-service.base-url}") String baseUrl) {
         this.restTemplate = builder
                 .rootUri(baseUrl)
@@ -53,6 +59,7 @@ public class AccountClient {
                 .build();
         this.objectMapper = objectMapper;
         this.circuitBreaker = accountServiceCircuitBreaker;
+        this.tokens = tokens;
     }
 
     public AccountTransferResult transfer(String from, String to, BigDecimal amount) {
@@ -62,9 +69,19 @@ public class AccountClient {
             return AccountTransferResult.rejected(CIRCUIT_OPEN);
         }
 
+        String token;
+        try {
+            token = tokens.token();
+        } catch (RuntimeException e) {
+            // Keycloak problem, not an account-service problem: give the permit back without a verdict
+            circuitBreaker.releasePermission();
+            log.warn("No service token, not calling account-service for transfer {} -> {}", from, to, e);
+            return AccountTransferResult.rejected(TOKEN_UNAVAILABLE);
+        }
+
         long start = System.nanoTime();
         try {
-            AccountTransferResult result = callAccountService(from, to, amount);
+            AccountTransferResult result = callAccountService(from, to, amount, token);
             long elapsed = System.nanoTime() - start;
             if (isDependencyFailure(result)) {
                 circuitBreaker.onError(elapsed, TimeUnit.NANOSECONDS, new AccountServiceFailure(result.getCode()));
@@ -84,14 +101,19 @@ public class AccountClient {
                 || UNAVAILABLE.equals(result.getCode());
     }
 
-    private AccountTransferResult callAccountService(String from, String to, BigDecimal amount) {
+    private AccountTransferResult callAccountService(String from, String to, BigDecimal amount, String token) {
         Map<String, Object> body = new HashMap<>();
         body.put("fromAccountNo", from);
         body.put("toAccountNo", to);
         body.put("amount", amount);
 
+        HttpHeaders headers = new HttpHeaders();
+        if (token != null) {
+            headers.setBearerAuth(token);
+        }
+
         try {
-            restTemplate.postForEntity("/v1/transfers", body, String.class);
+            restTemplate.postForEntity("/v1/transfers", new HttpEntity<>(body, headers), String.class);
             return AccountTransferResult.completed();
 
         } catch (HttpClientErrorException e) {
