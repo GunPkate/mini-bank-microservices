@@ -40,7 +40,7 @@ class TransferIdempotencyIntegrationTest extends AbstractIntegrationTest {
     void cleanUp() {
         repository.deleteAll();
         redis.getConnectionFactory().getConnection().flushAll();
-        given(accountClient.transfer(any(), any(), any())).willReturn(AccountTransferResult.completed());
+        given(accountClient.transfer(any(), any(), any(), any())).willReturn(AccountTransferResult.completed());
     }
 
     @Test
@@ -50,7 +50,7 @@ class TransferIdempotencyIntegrationTest extends AbstractIntegrationTest {
 
         assertThat(repository.count()).isEqualTo(1);
         assertThat(redis.getExpire("idem:key-1")).isPositive();    // TTL was set
-        then(accountClient).should(times(1)).transfer(any(), any(), any());   // money moved once
+        then(accountClient).should(times(1)).transfer(any(), any(), any(), any());   // money moved once
     }
 
     @Test

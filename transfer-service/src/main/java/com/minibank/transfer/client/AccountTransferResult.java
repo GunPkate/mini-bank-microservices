@@ -39,6 +39,18 @@ public final class AccountTransferResult {
         return outcome;
     }
 
+    /**
+     * True if this answer settles what happened to the money: account-service moved it, or account-service
+     * itself refused it for a business reason. False for "we could not ask" (circuit open, unreachable,
+     * no token) and for UNKNOWN: those say nothing about an earlier attempt.
+     */
+    public boolean isDefinitive() {
+        if (outcome == Outcome.COMPLETED) {
+            return true;
+        }
+        return outcome == Outcome.REJECTED && !AccountClient.isLocalRefusal(code);
+    }
+
     /** Error code from account-service (e.g. INSUFFICIENT_FUNDS); null when completed. */
     public String getCode() {
         return code;

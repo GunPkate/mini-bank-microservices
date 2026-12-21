@@ -27,6 +27,8 @@ Boot 2.7 → 3.5 (Java 17), then 3.5 → 4.x (Java 21). Every legacy choice is l
 | Security DSL | Spring Security 5.7: `antMatchers(...)`, `csrf(c -> c.disable())` | Security 6/7: `requestMatchers(...)`, `csrf(AbstractHttpConfigurer::disable)` | SecurityConfig |
 | Resource server starter | `spring-boot-starter-oauth2-resource-server` | `spring-boot-starter-security-oauth2-resource-server` (Boot 4 name) | pom.xml |
 | Service token | Hand-written client-credentials call with `RestTemplate` + cache | `OAuth2ClientHttpRequestInterceptor` on `RestClient` (Security 6.4+) | ClientCredentialsTokenProvider |
+| Servlet API | `javax.servlet.*` (CorrelationIdFilter) | `jakarta.servlet.*` | observability |
+| Metrics API | Micrometer 1.9 `Timer`/`Counter` | Micrometer 1.13+ Observation API (`@Observed`), optional | AccountClient, TransferMetrics |
 | Docker base image | `maven:3.9-eclipse-temurin-11`, `eclipse-temurin:11-jre` | `-21` images | Dockerfile |
 | Error responses | Hand-written `ApiError` class (Spring 5 has no ProblemDetail) | Spring 6 `ProblemDetail`, same JSON shape | GlobalExceptionHandler |
 
@@ -41,3 +43,4 @@ Boot 2.7 → 3.5 (Java 17), then 3.5 → 4.x (Java 21). Every legacy choice is l
 | 2026-12-21 | Step 8: Dockerfile + docker-compose | Boot 2.7 reads `spring.redis.host`, Boot 3+ reads `spring.data.redis.host` | Compose sets `SPRING_REDIS_HOST`; rename to `SPRING_DATA_REDIS_HOST` during the migration |
 | 2026-12-21 | Stage 5: transactional outbox + relay to Kafka | `@Transactional` on a method that also does HTTP would hold a DB connection during the call | `TransactionOperations` around only the final save + outbox insert; `withoutTransaction()` in unit tests |
 | 2026-12-21 | Stage 6: Keycloak JWT + client credentials | `instanceof` pattern matching is Java 16+ | Classic `instanceof` + cast in KeycloakRealmRoleConverter |
+| 2026-12-21 | Stage 8: metrics, correlation ids, reconciler, `@Version` | Micrometer 1.9 (Boot 2.7) has no Observation API; `javax.servlet` filter | Plain `Timer`/`Counter`; filter moves to `jakarta.servlet` in the migration |

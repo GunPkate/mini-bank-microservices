@@ -24,6 +24,7 @@ import java.net.ConnectException;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -69,7 +70,16 @@ public class AccountClient {
         this.meterRegistry = meterRegistry;
     }
 
-    public AccountTransferResult transfer(String from, String to, BigDecimal amount) {
+    /** Codes produced by transfer-service itself, without an answer from account-service. */
+    static boolean isLocalRefusal(String code) {
+        return CIRCUIT_OPEN.equals(code) || UNAVAILABLE.equals(code) || TOKEN_UNAVAILABLE.equals(code);
+    }
+
+    /**
+     * @param reference the transfer id: account-service applies a reference at most once, which makes
+     *                  retrying an UNKNOWN transfer safe (see TransferReconciler)
+     */
+    public AccountTransferResult transfer(UUID reference, String from, String to, BigDecimal amount) {
         if (!circuitBreaker.tryAcquirePermission()) {
             // Circuit open: we did not call account-service, so the money certainly did not move
             log.warn("Circuit open, not calling account-service for transfer {} -> {}", from, to);
@@ -88,7 +98,7 @@ public class AccountClient {
 
         long start = System.nanoTime();
         try {
-            AccountTransferResult result = callAccountService(from, to, amount, token);
+            AccountTransferResult result = callAccountService(reference, from, to, amount, token);
             long elapsed = System.nanoTime() - start;
             // latency per outcome [minibank_account_client_seconds_bucket]: a timeout spike is visible at once
             Timer.builder("minibank.account.client")
@@ -114,11 +124,13 @@ public class AccountClient {
                 || UNAVAILABLE.equals(result.getCode());
     }
 
-    private AccountTransferResult callAccountService(String from, String to, BigDecimal amount, String token) {
+    private AccountTransferResult callAccountService(UUID reference, String from, String to, BigDecimal amount,
+                                                     String token) {
         Map<String, Object> body = new HashMap<>();
         body.put("fromAccountNo", from);
         body.put("toAccountNo", to);
         body.put("amount", amount);
+        body.put("reference", reference);
 
         HttpHeaders headers = new HttpHeaders();
         if (token != null) {

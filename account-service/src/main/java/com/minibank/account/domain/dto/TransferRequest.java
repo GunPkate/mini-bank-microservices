@@ -1,5 +1,6 @@
 package com.minibank.account.domain.dto;
 
+import java.util.UUID;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotBlank;
@@ -18,5 +19,6 @@ public record TransferRequest(
         @NotNull
         @DecimalMin(value = "0.01", message = "must be at least 0.01")
         @Digits(integer = 17, fraction = 2, message = "max 2 decimal places")
-        BigDecimal amount
+        BigDecimal amount,
+        UUID reference           // optional: makes the transfer idempotent (transfer-service sends its transfer id)
 ) {}

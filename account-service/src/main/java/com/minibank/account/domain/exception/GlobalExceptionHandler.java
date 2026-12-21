@@ -1,5 +1,6 @@
 package com.minibank.account.domain.exception;
 
+import com.minibank.account.domain.exception.subexception.TransferReferenceConflictException;
 import com.minibank.account.domain.exception.subexception.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -30,6 +31,11 @@ public class GlobalExceptionHandler {
     }
 
     // 422: a valid request that the business rules refuse
+    @ExceptionHandler(TransferReferenceConflictException.class)
+    public ProblemDetail handleReferenceConflict(TransferReferenceConflictException ex) {
+        return problem(HttpStatus.CONFLICT, ex.getCode(), ex.getMessage());
+    }
+
     @ExceptionHandler(InsufficientFundsException.class)
     public ProblemDetail handleInsufficientFunds(InsufficientFundsException ex) {
         return problem(HttpStatus.UNPROCESSABLE_CONTENT, CODE_INSUFFICIENT_FUNDS, ex.getMessage());

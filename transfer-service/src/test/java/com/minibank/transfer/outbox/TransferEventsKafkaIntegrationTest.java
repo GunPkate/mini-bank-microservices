@@ -39,7 +39,7 @@ class TransferEventsKafkaIntegrationTest extends AbstractIntegrationTest {
 
     @Test
     void completedTransferIsPublishedOnceWithTransferIdAsKey() throws Exception {
-        given(accountClient.transfer(any(), any(), any())).willReturn(AccountTransferResult.completed());
+        given(accountClient.transfer(any(), any(), any(), any())).willReturn(AccountTransferResult.completed());
 
         Transfer t = service.createTransfer(UUID.randomUUID().toString(), "1000000008", "1000000016",
                 new BigDecimal("300.00"));

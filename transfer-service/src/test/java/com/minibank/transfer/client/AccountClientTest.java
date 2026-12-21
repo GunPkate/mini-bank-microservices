@@ -24,6 +24,7 @@ import org.springframework.test.web.client.MockRestServiceServer;
 import java.math.BigDecimal;
 import java.net.ConnectException;
 import java.net.SocketTimeoutException;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
@@ -40,6 +41,7 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 class AccountClientTest {
 
     private static final String URL = "/v1/transfers";
+    private static final UUID REF = UUID.fromString("1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed");
 
     @Autowired
     AccountClient client;
@@ -94,7 +96,7 @@ class AccountClientTest {
     }
 
     private AccountTransferResult call() {
-        return client.transfer("1000000008", "1000000016", new BigDecimal("300.00"));
+        return client.transfer(REF, "1000000008", "1000000016", new BigDecimal("300.00"));
     }
 
     @Test
@@ -105,6 +107,7 @@ class AccountClientTest {
               .andExpect(jsonPath("$.fromAccountNo").value("1000000008"))
               .andExpect(jsonPath("$.toAccountNo").value("1000000016"))
               .andExpect(jsonPath("$.amount").value(300.00))
+              .andExpect(jsonPath("$.reference").value(REF.toString()))   // makes retries safe on account-service
               .andRespond(withSuccess("{\"status\":\"COMPLETED\"}", MediaType.APPLICATION_JSON));
 
         assertThat(call().getOutcome()).isEqualTo(AccountTransferResult.Outcome.COMPLETED);
@@ -245,5 +248,15 @@ class AccountClientTest {
 
         server.verify();
         assertThat(meters.get("minibank.account.client").tag("outcome", "COMPLETED").timer().count()).isEqualTo(1);
+    }
+
+    @Test
+    void onlyAnswersFromAccountServiceAreDefinitive() {
+        assertThat(AccountTransferResult.completed().isDefinitive()).isTrue();
+        assertThat(AccountTransferResult.rejected("INSUFFICIENT_FUNDS").isDefinitive()).isTrue();
+        assertThat(AccountTransferResult.rejected(AccountClient.CIRCUIT_OPEN).isDefinitive()).isFalse();
+        assertThat(AccountTransferResult.rejected(AccountClient.UNAVAILABLE).isDefinitive()).isFalse();
+        assertThat(AccountTransferResult.rejected(AccountClient.TOKEN_UNAVAILABLE).isDefinitive()).isFalse();
+        assertThat(AccountTransferResult.unknown("ACCOUNT_SERVICE_TIMEOUT").isDefinitive()).isFalse();
     }
 }

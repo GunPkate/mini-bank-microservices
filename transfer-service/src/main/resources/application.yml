@@ -46,6 +46,10 @@ minibank:
     replicas: 1
     send-timeout-ms: 10000
 
+reconciliation:
+  fixed-delay-ms: 30000     # look for UNKNOWN transfers every 30 s
+  min-age: PT30S            # leave fresh ones alone: the original call may still be in flight
+
 outbox:
   relay:
     fixed-delay-ms: 1000      # poll the outbox every second

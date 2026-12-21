@@ -8,6 +8,7 @@ import javax.persistence.EnumType;
 import javax.persistence.Enumerated;
 import javax.persistence.Id;
 import javax.persistence.Table;
+import javax.persistence.Version;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
@@ -44,6 +45,10 @@ public class Transfer {
 
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
+
+    /** Optimistic lock. A wrapper type, so Spring Data treats version == null as "new" (persist, no extra SELECT). */
+    @Version
+    private Long version;
 
     protected Transfer() {
         // for JPA
@@ -103,4 +108,5 @@ public class Transfer {
     public String getFailureCode()      { return failureCode; }
     public Instant getCreatedAt()       { return createdAt; }
     public Instant getUpdatedAt()       { return updatedAt; }
+    public Long getVersion()            { return version; }
 }

@@ -27,6 +27,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.Mockito.mock;
@@ -58,7 +59,7 @@ class TransferServiceTest {
         given(repository.findByIdempotencyKey(KEY)).willReturn(Optional.empty());
         given(idempotencyStore.tryAcquire(KEY)).willReturn(true);
         given(repository.save(any(Transfer.class))).willAnswer(inv -> inv.getArgument(0));
-        given(accountClient.transfer(FROM, TO, AMOUNT)).willReturn(accountServiceAnswer);
+        given(accountClient.transfer(any(), eq(FROM), eq(TO), eq(AMOUNT))).willReturn(accountServiceAnswer);
     }
 
     @Test
@@ -69,7 +70,7 @@ class TransferServiceTest {
 
         assertThat(result.getIdempotencyKey()).isEqualTo(KEY);
         assertThat(result.getStatus()).isEqualTo(TransferStatus.COMPLETED);
-        then(accountClient).should().transfer(FROM, TO, AMOUNT);
+        then(accountClient).should().transfer(any(), eq(FROM), eq(TO), eq(AMOUNT));
     }
 
     @Test

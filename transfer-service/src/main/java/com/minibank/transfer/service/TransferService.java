@@ -64,7 +64,7 @@ public class TransferService {
         // From here on the PENDING row protects against duplicates, so the key is never released
 
         // 4. Ask account-service to move the money (outside any transaction: no DB locks held during HTTP)
-        AccountTransferResult result = accountClient.transfer(from, to, amount);
+        AccountTransferResult result = accountClient.transfer(transfer.getId(), from, to, amount);
         applyOutcome(transfer, result);
 
         // 5. Status and event in ONE transaction (transactional outbox): both are saved or neither is

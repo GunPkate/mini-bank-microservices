@@ -261,6 +261,25 @@ kubectl apply -k k8s/overlays/dev
 
 Tags only use small fixed sets (status, failure code); account numbers and ids never become tags (cardinality).
 
+## Incident lab (Stage 8)
+
+[**INC-001: account-service answers late, transfers end in UNKNOWN**](docs/incidents/INC-001-account-service-latency.md). Switch on with `docker compose -f docker-compose.yml -f docker-compose.chaos.yml up -d account-service`, then watch the alerts and dashboard fire, diagnose it with correlation ids, and see the fix work:
+
+```mermaid
+sequenceDiagram
+    participant T as transfer-service
+    participant A as account-service
+    T->>A: POST /v1/transfers (reference = transfer id)
+    A->>A: lock rows, move money, INSERT posted_transfer, COMMIT
+    A--xT: answer after 6 s (read timeout is 5 s)
+    T->>T: status UNKNOWN (202), event TransferUnknown
+    Note over T: TransferReconciler, 30 s later
+    T->>A: same request, same reference
+    A->>A: posted_transfer exists: move nothing
+    A-->>T: 200 OK
+    T->>T: UNKNOWN -> COMPLETED (@Version), event TransferCompleted
+```
+
 ## Design decisions
 
 | Decision | Why |
@@ -282,6 +301,9 @@ Tags only use small fixed sets (status, failure code); account numbers and ids n
 | `TransactionOperations` around only "save status + outbox row" | No transaction (and no DB connection) is held while waiting for account-service over HTTP |
 | Event `amount` as a string | No floating-point rounding in any consumer |
 | notification-service: plain JDBC, hexagonal | SQL is explicit; the core is tested with in-memory adapters in milliseconds |
+| account-service transfers idempotent by `reference` (checked after the row locks) | Makes retrying an UNKNOWN transfer safe; concurrent retries are serialized by the locks |
+| Reconciler re-sends instead of only asking "did it happen?" | One call gives a definitive answer: "already posted" or "posted now"; no race with a late original |
+| Optimistic locking (`@Version`) on transfers, pessimistic (`FOR UPDATE`) on balances | Rare conflicts on status changes vs. hot rows where waiting is correct |
 
 ## Tests
 
@@ -293,7 +315,9 @@ Tags only use small fixed sets (status, failure code); account numbers and ids n
 | Service + database | `AccountServiceTest`, `AccountRepoTest` | Postgres (Testcontainers) |
 | Concurrency | `AccountConcurrencyTest` | Postgres, parallel threads |
 | Web slice | `AccountControllerTest`, `TransferControllerTest`, `SecurityConfigTest` (roles) | `@WebMvcTest` + Mockito (+ `jwt()`) |
-| End-to-end | `AccountApiEndToEndTest` | Full stack + Postgres |
+| Idempotency | `IdempotentTransferTest` (same reference twice, in parallel, conflicting body) | Postgres |
+| Chaos | `ChaosLatencyFilterTest` | Plain Java |
+| End-to-end | `AccountApiEndToEndTest` (+ 401/403) | Full stack + Postgres |
 
 Concurrency tests prove that concurrent transfers cannot overdraw an account, opposite transfers do not deadlock, and parallel account opening yields unique, Luhn-valid numbers.
 
@@ -311,6 +335,7 @@ Concurrency tests prove that concurrent transfers cannot overdraw an account, op
 | Observability | `CorrelationIdFilterTest` (log injection rejected), `TransferMetricsTest`, correlation id in `AccountClientTest` / `OutboxWriterTest` | Plain Java, `@RestClientTest` |
 | Security | `SecurityConfigTest` (401/403 per role), `KeycloakRealmRoleConverterTest`, `ClientCredentialsTokenProviderTest` (grant, caching, expiry) | `@WebMvcTest` + `jwt()`, `@RestClientTest` |
 | Events | `TransferEventsKafkaIntegrationTest` (transfer → outbox → Kafka) | Postgres + Redis + Kafka |
+| Reconciliation | `TransferReconcilerTest` (definitive vs. not, lock lost), `TransferOptimisticLockingTest` | Mockito, Postgres |
 
 **notification-service:**
 
@@ -332,5 +357,6 @@ Concurrency tests prove that concurrent transfers cannot overdraw an account, op
 - [x] Keycloak + JWT security (resource servers, client credentials between services)
 - [x] CI/CD (Jenkins), Kubernetes manifests (kustomize, probes, HPA, PDB, NetworkPolicy)
 - [x] Observability: Prometheus, Grafana, alerts, MDC correlation IDs across HTTP and Kafka
+- [x] Incident lab INC-001: chaos latency, alerts, idempotent reference, reconciler, optimistic locking
 - [ ] AI assistant service (Spring AI)
 - [ ] Migrate transfer-service to Boot 3.5, then 4.x

@@ -43,6 +43,11 @@ public class TransferMetrics {
                 .increment();
     }
 
+    /** [minibank_reconciliation_total{result}]: resolved_completed, resolved_failed, still_unknown, skipped */
+    public void reconciliation(String result) {
+        Counter.builder("minibank.reconciliation").tag("result", result).register(registry).increment();
+    }
+
     static double stateValue(CircuitBreaker cb) {
         switch (cb.getState()) {
             case CLOSED:    return 0;

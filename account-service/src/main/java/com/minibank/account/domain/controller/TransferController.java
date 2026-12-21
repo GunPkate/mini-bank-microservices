@@ -23,7 +23,7 @@ public class TransferController {
 
     @PostMapping
     public TransferResponse transfer(@Valid @RequestBody TransferRequest request) {
-        accountService.transferInitiate(request.fromAccountNo(), request.toAccountNo(), request.amount());
+        accountService.transferInitiate(request.reference(), request.fromAccountNo(), request.toAccountNo(), request.amount());
         return new TransferResponse(request.fromAccountNo(), request.toAccountNo(),
                 request.amount(), "COMPLETED", Instant.now());
     }

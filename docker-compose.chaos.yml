@@ -1,0 +1,9 @@
+# INCIDENT LAB (docs/incidents/INC-001-account-service-latency.md)
+#   docker compose -f docker-compose.yml -f docker-compose.chaos.yml up -d account-service
+# account-service commits transfers but answers 6 s late; transfer-service gives up after 5 s.
+# Back to normal: docker compose up -d account-service
+services:
+  account-service:
+    environment:
+      CHAOS_ENABLED: "true"
+      CHAOS_TRANSFERLATENCY: PT6S
